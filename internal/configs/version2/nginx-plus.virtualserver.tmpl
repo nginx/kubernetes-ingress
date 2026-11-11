@@ -1181,6 +1181,9 @@ server {
 {{ $.Indent }}{{ if .KeyCache }}auth_jwt_key_cache {{ .KeyCache }}{{ if .RefreshOnMiss }} refresh_on_miss{{ end }};{{ end }}
 {{ $.Indent }}auth_jwt_key_request /_jwks_uri_server_{{ .Key }};
 {{- end }}
+{{- if .Leeway }}
+{{ $.Indent }}auth_jwt_leeway {{ .Leeway }};
+{{- end }}
 {{- if .RequireVariable }}
 {{ $.Indent }}auth_jwt_require {{ .RequireVariable }} error={{ .RequireErrorCode }};
 {{- end }}
