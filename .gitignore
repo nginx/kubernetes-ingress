@@ -293,6 +293,7 @@ examples/custom-resources/external-auth-oauth2/htpasswd-secret.yaml
 # Jwks secrets
 common-secrets/example-jwt-jwks-secret.yaml
 examples/custom-resources/jwt/jwk-secret.yaml
+examples/custom-resources/jwt-claim-routing/jwk-secret.yaml
 common-secrets/tests-jwt-master-jwk.yaml
 tests/data/jwt-auth-mergeable/jwt-master-secret.yaml
 common-secrets/tests-jwt-master-jwk-updated.yaml
@@ -366,6 +367,18 @@ common-secrets/tests-jwt-policy-authz-email-case-token.yaml
 tests/data/jwt-policy/tokens/authz-email-case.jwt
 common-secrets/tests-jwt-policy-authz-act-token.yaml
 tests/data/jwt-policy/tokens/authz-act.jwt
+common-secrets/claim-routing-staff-jwt-token.yaml
+examples/custom-resources/jwt-claim-routing/token-staff.jwt
+common-secrets/claim-routing-premium-jwt-token.yaml
+examples/custom-resources/jwt-claim-routing/token-premium.jwt
+common-secrets/claim-routing-premium-lowercase-jwt-token.yaml
+examples/custom-resources/jwt-claim-routing/token-premium-lowercase.jwt
+common-secrets/claim-routing-regular-jwt-token.yaml
+examples/custom-resources/jwt-claim-routing/token-regular.jwt
+common-secrets/claim-routing-other-audience-jwt-token.yaml
+examples/custom-resources/jwt-claim-routing/token-other-audience.jwt
+common-secrets/claim-routing-forged-premium-jwt-token.yaml
+examples/custom-resources/jwt-claim-routing/token-forged-premium.jwt
 
 # API Key secrets
 common-secrets/apikey-secret-1.yaml

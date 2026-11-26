@@ -1,0 +1,16 @@
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: cafe-jwt
+spec:
+  jwt:
+    realm: CafeAPI
+    secret: jwk-secret
+    token: $http_token
+    # Checked in the entry location before any route is chosen. A valid token for another audience gets 403.
+    authorization:
+      rules:
+      - claims:
+        - name: aud
+          match: Contains # aud is an array claim
+          values: [cafe-api]
