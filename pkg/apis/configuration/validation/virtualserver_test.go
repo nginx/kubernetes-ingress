@@ -2,6 +2,7 @@ package validation
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	v1 "github.com/nginx/kubernetes-ingress/pkg/apis/configuration/v1"
@@ -2305,10 +2306,141 @@ func TestValidateCondition(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		allErrs := validateCondition(test.condition, field.NewPath("condition"))
+		for _, isPlus := range []bool{false, true} {
+			allErrs := validateCondition(test.condition, field.NewPath("condition"), isPlus)
+			if len(allErrs) > 0 {
+				t.Errorf("validateCondition(isPlus=%v) returned errors %v for valid input for the case of %s", isPlus, allErrs, test.msg)
+			}
+		}
+	}
+}
+
+// S23: JWT conditions accepted on NGINX Plus.
+func TestValidateCondition_JWTOnPlus(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		condition v1.Condition
+		msg       string
+	}{
+		{condition: v1.Condition{JWTClaimPath: "sub", Value: "alice"}, msg: "top-level claim"},
+		{condition: v1.Condition{JWTClaimPath: "user_details.level", Value: "~^Premium$"}, msg: "nested claim with regex value"},
+		{condition: v1.Condition{JWTClaimPath: "user-details.level", Value: "premium"}, msg: "claim segment with hyphen"},
+		{condition: v1.Condition{JWTClaimPath: "realm_access.roles", Value: "~(^|[ ,])barista([ ,]|$)"}, msg: "array claim regex"},
+		{condition: v1.Condition{JWTClaimPath: "level", Value: ""}, msg: "empty value matches a missing claim"},
+		{condition: v1.Condition{JWTClaimPath: "level", Value: "!guest"}, msg: "negated value"},
+		{condition: v1.Condition{JWTHeader: "kid", Value: "0001"}, msg: "JOSE header"},
+		{condition: v1.Condition{JWTHeader: "x5t_S256", Value: "abc"}, msg: "JOSE header with underscore and digits"},
+		{condition: v1.Condition{Variable: "$jwt_claim_sub", Value: "alice"}, msg: "jwt_claim variable"},
+		{condition: v1.Condition{Variable: "$jwt_header_kid", Value: "0001"}, msg: "jwt_header variable"},
+	}
+
+	for _, test := range tests {
+		allErrs := validateCondition(test.condition, field.NewPath("condition"), true)
 		if len(allErrs) > 0 {
 			t.Errorf("validateCondition() returned errors %v for valid input for the case of %s", allErrs, test.msg)
 		}
+	}
+}
+
+// S22: every JWT condition is rejected on NGINX OSS with a Forbidden error.
+func TestValidateCondition_JWTForbiddenOnOSS(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		condition v1.Condition
+		field     string
+	}{
+		{condition: v1.Condition{JWTClaimPath: "sub", Value: "alice"}, field: "condition.jwtClaim"},
+		{condition: v1.Condition{JWTHeader: "kid", Value: "0001"}, field: "condition.jwtHeader"},
+		{condition: v1.Condition{Variable: "$jwt_claim_sub", Value: "alice"}, field: "condition.variable"},
+		{condition: v1.Condition{Variable: "$jwt_header_kid", Value: "0001"}, field: "condition.variable"},
+	}
+
+	for _, test := range tests {
+		allErrs := validateCondition(test.condition, field.NewPath("condition"), false)
+		if len(allErrs) != 1 {
+			t.Errorf("validateCondition(%+v) returned %d errors %v, want exactly 1 Forbidden error", test.condition, len(allErrs), allErrs)
+			continue
+		}
+		if allErrs[0].Type != field.ErrorTypeForbidden || allErrs[0].Field != test.field {
+			t.Errorf("validateCondition(%+v) returned %v, want a Forbidden error on %s", test.condition, allErrs[0], test.field)
+		}
+	}
+}
+
+// S23 and S24: invalid JWT conditions on NGINX Plus.
+func TestValidateCondition_JWTFailsOnPlus(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		condition v1.Condition
+		msg       string
+	}{
+		{condition: v1.Condition{JWTClaimPath: ".a"}, msg: "claim path with leading dot"},
+		{condition: v1.Condition{JWTClaimPath: "a."}, msg: "claim path with trailing dot"},
+		{condition: v1.Condition{JWTClaimPath: "a..b"}, msg: "claim path with empty segment"},
+		{condition: v1.Condition{JWTClaimPath: "a$b"}, msg: "claim path with $"},
+		{condition: v1.Condition{JWTClaimPath: "a/b"}, msg: "claim path with /"},
+		{condition: v1.Condition{JWTClaimPath: "a:b"}, msg: "claim path with :"},
+		{condition: v1.Condition{JWTClaimPath: "a;b"}, msg: "claim path with ;"},
+		{condition: v1.Condition{JWTClaimPath: "a b"}, msg: "claim path with space"},
+		{condition: v1.Condition{JWTClaimPath: "a{b}"}, msg: "claim path with braces"},
+		{condition: v1.Condition{JWTClaimPath: strings.Repeat("a", 254)}, msg: "claim path too long"},
+		{condition: v1.Condition{JWTHeader: "a-b"}, msg: "header with hyphen"},
+		{condition: v1.Condition{JWTHeader: "a.b"}, msg: "header with dot"},
+		{condition: v1.Condition{JWTHeader: "a;b"}, msg: "header with ;"},
+		{condition: v1.Condition{JWTHeader: "a b"}, msg: "header with space"},
+		{condition: v1.Condition{JWTHeader: strings.Repeat("a", 254)}, msg: "header too long"},
+		{condition: v1.Condition{Variable: "$jwt_claim_"}, msg: "empty jwt_claim suffix"},
+		{condition: v1.Condition{Variable: "$jwt_claim_a.b"}, msg: "dotted jwt_claim suffix"},
+		{condition: v1.Condition{Variable: "$jwt_claim_a-b"}, msg: "jwt_claim suffix with hyphen"},
+		{condition: v1.Condition{Variable: "$jwt_header_"}, msg: "empty jwt_header suffix"},
+		{condition: v1.Condition{Variable: "$jwt_payload"}, msg: "jwt_payload"},
+		{condition: v1.Condition{Variable: "$jwt_payload_x"}, msg: "jwt_payload with suffix"},
+		{condition: v1.Condition{Variable: "$jwt_custom_a.b"}, msg: "removed jwt_custom pseudo-variable"},
+		{condition: v1.Condition{Variable: "$jwt_foo"}, msg: "unknown jwt variable"},
+		{condition: v1.Condition{JWTClaimPath: "level", Value: `Premium"`}, msg: "value with unescaped quote"},
+		{condition: v1.Condition{JWTClaimPath: "level", Value: `Premium\`}, msg: "value ending in backslash"},
+		{condition: v1.Condition{JWTClaimPath: "sub", Header: "x-user"}, msg: "jwtClaim with header"},
+		{condition: v1.Condition{JWTClaimPath: "sub", Cookie: "user"}, msg: "jwtClaim with cookie"},
+		{condition: v1.Condition{JWTClaimPath: "sub", Argument: "user"}, msg: "jwtClaim with argument"},
+		{condition: v1.Condition{JWTClaimPath: "sub", Variable: "$request_method"}, msg: "jwtClaim with variable"},
+		{condition: v1.Condition{JWTHeader: "kid", Header: "x-user"}, msg: "jwtHeader with header"},
+		{condition: v1.Condition{JWTHeader: "kid", JWTClaimPath: "sub"}, msg: "jwtHeader with jwtClaim"},
+	}
+
+	for _, test := range tests {
+		allErrs := validateCondition(test.condition, field.NewPath("condition"), true)
+		if len(allErrs) == 0 {
+			t.Errorf("validateCondition() returned no errors for invalid input for the case of %s", test.msg)
+		}
+	}
+}
+
+func TestValidateCondition_ExactlyOneMessageListsJWTFields(t *testing.T) {
+	t.Parallel()
+	allErrs := validateCondition(v1.Condition{}, field.NewPath("condition"), true)
+	if len(allErrs) != 1 {
+		t.Fatalf("validateCondition() returned %v, want 1 error", allErrs)
+	}
+	for _, name := range []string{"`header`", "`cookie`", "`argument`", "`variable`", "`jwtClaim`", "`jwtHeader`"} {
+		if !strings.Contains(allErrs[0].Detail, name) {
+			t.Errorf("error %q does not list %s", allErrs[0].Detail, name)
+		}
+	}
+}
+
+func TestValidateMatch_JWTConditionsUseValidatorPlusSetting(t *testing.T) {
+	t.Parallel()
+	match := v1.Match{
+		Conditions: []v1.Condition{{JWTClaimPath: "user_details.level", Value: "~^Premium$"}},
+		Action:     &v1.Action{Pass: "premium"},
+	}
+	upstreams := sets.New("premium")
+
+	if allErrs := (&VirtualServerValidator{isPlus: true}).validateMatch(match, field.NewPath("match"), upstreams, "/coffee"); len(allErrs) > 0 {
+		t.Errorf("validateMatch() on NGINX Plus returned errors %v", allErrs)
+	}
+	if allErrs := (&VirtualServerValidator{isPlus: false}).validateMatch(match, field.NewPath("match"), upstreams, "/coffee"); len(allErrs) == 0 {
+		t.Error("validateMatch() on NGINX OSS returned no errors for a jwtClaim condition")
 	}
 }
 
@@ -2359,9 +2491,11 @@ func TestValidateConditionFails(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		allErrs := validateCondition(test.condition, field.NewPath("condition"))
-		if len(allErrs) == 0 {
-			t.Errorf("validateCondition() returned no errors for invalid input for the case of %s", test.msg)
+		for _, isPlus := range []bool{false, true} {
+			allErrs := validateCondition(test.condition, field.NewPath("condition"), isPlus)
+			if len(allErrs) == 0 {
+				t.Errorf("validateCondition(isPlus=%v) returned no errors for invalid input for the case of %s", isPlus, test.msg)
+			}
 		}
 	}
 }
@@ -2434,21 +2568,29 @@ func TestValidateVariableName(t *testing.T) {
 	}
 
 	for _, name := range validNames {
-		allErrs := validateVariableName(name, field.NewPath("variable"))
-		if len(allErrs) > 0 {
-			t.Errorf("validateVariableName(%q) returned errors %v for valid input", name, allErrs)
+		for _, isPlus := range []bool{false, true} {
+			allErrs := validateVariableName(name, field.NewPath("variable"), isPlus)
+			if len(allErrs) > 0 {
+				t.Errorf("validateVariableName(%q, isPlus=%v) returned errors %v for valid input", name, isPlus, allErrs)
+			}
 		}
 	}
 
 	invalidNames := []string{
 		"request_method",
 		"$request_id",
+		"$jwt_payload",
+		"$jwt_custom_a",
+		"$jwt_",
+		"$http_x_user",
 	}
 
 	for _, name := range invalidNames {
-		allErrs := validateVariableName(name, field.NewPath("variable"))
-		if len(allErrs) == 0 {
-			t.Errorf("validateVariableName(%q) returned no errors for invalid input", name)
+		for _, isPlus := range []bool{false, true} {
+			allErrs := validateVariableName(name, field.NewPath("variable"), isPlus)
+			if len(allErrs) == 0 {
+				t.Errorf("validateVariableName(%q, isPlus=%v) returned no errors for invalid input", name, isPlus)
+			}
 		}
 	}
 }
