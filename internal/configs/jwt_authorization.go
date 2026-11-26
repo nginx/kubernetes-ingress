@@ -238,13 +238,9 @@ func (r jwtClaimRegistry) merge(forked jwtClaimRegistry) {
 	}
 }
 
-// claimAuthorization registers nothing and returns the conflict if any claim is already owned by a
-// different path, so a rejected policy leaves nothing behind.
-func (r jwtClaimRegistry) claimAuthorization(sets []version2.AuthJWTClaimSet) string {
-	if r == nil {
-		return ""
-	}
-
+// claimConflict returns the conflict if any claim set is owned, in the registry or earlier in sets, by a
+// different claim path, and otherwise the variable keys and claims to register.
+func (r jwtClaimRegistry) claimConflict(sets []version2.AuthJWTClaimSet) (map[string]string, string) {
 	pending := make(map[string]string, len(sets))
 	for _, set := range sets {
 		key := strings.ToLower(set.Variable)
@@ -254,13 +250,45 @@ func (r jwtClaimRegistry) claimAuthorization(sets []version2.AuthJWTClaimSet) st
 			claim, found = pending[key]
 		}
 		if found && claim != set.Claim {
-			return fmt.Sprintf("claim %q resolves to the same NGINX variable %s as claim %q", set.Claim, set.Variable, claim)
+			return nil, fmt.Sprintf("claim %q resolves to the same NGINX variable %s as claim %q", set.Claim, set.Variable, claim)
 		}
 		pending[key] = set.Claim
 	}
+	return pending, ""
+}
 
+// claimAuthorization registers nothing and returns the conflict if any claim is already owned by a
+// different path, so a rejected policy leaves nothing behind.
+func (r jwtClaimRegistry) claimAuthorization(sets []version2.AuthJWTClaimSet) string {
+	if r == nil {
+		return ""
+	}
+	pending, conflict := r.claimConflict(sets)
+	if conflict != "" {
+		return conflict
+	}
 	for key, claim := range pending {
 		r[key] = jwtClaimOwner{claim: claim, authorization: true}
+	}
+	return ""
+}
+
+// claimRouting registers the claims of a route that matches on JWT claims, and returns the conflict if any
+// claim is already owned by a different path, registering nothing. It runs after every policy is generated,
+// so a routing claim never rejects a policy: reading another claim would only misroute the request, so the
+// route fails closed instead.
+func (r jwtClaimRegistry) claimRouting(sets []version2.AuthJWTClaimSet) string {
+	if r == nil {
+		return ""
+	}
+	pending, conflict := r.claimConflict(sets)
+	if conflict != "" {
+		return conflict
+	}
+	for key, claim := range pending {
+		if _, exists := r[key]; !exists {
+			r[key] = jwtClaimOwner{claim: claim}
+		}
 	}
 	return ""
 }
@@ -293,6 +321,22 @@ func jwtRequireResetNeeded(location version2.Location, serverAuth *version2.JWTA
 		return false // the location sets its own requirement
 	}
 	return location.JWTAuth != nil || location.OIDC
+}
+
+// addJWTRequireResetToEntries applies the jwtRequireResetNeeded rule to the entry locations of JWT routes,
+// which run the ACCESS phase. Entry locations are never ACME challenges and never use OIDC (R3).
+func addJWTRequireResetToEntries(entries []version2.InternalRedirectLocation, serverAuth *version2.JWTAuth, resetVariable string) bool {
+	needed := false
+	for i := range entries {
+		if !entries[i].ValidateBeforeRouting {
+			continue
+		}
+		if jwtRequireResetNeeded(version2.Location{JWTAuth: entries[i].JWTAuth}, serverAuth) {
+			entries[i].JWTRequireReset = resetVariable
+			needed = true
+		}
+	}
+	return needed
 }
 
 func addJWTRequireReset(locations []version2.Location, serverAuth *version2.JWTAuth, resetVariable string) bool {
