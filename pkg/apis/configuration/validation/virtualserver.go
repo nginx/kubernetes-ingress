@@ -1555,7 +1555,7 @@ func (vsv *VirtualServerValidator) validateMatch(match v1.Match, fieldPath *fiel
 		allErrs = append(allErrs, field.Required(fieldPath.Child("conditions"), "must specify at least one condition"))
 	} else {
 		for i, c := range match.Conditions {
-			allErrs = append(allErrs, validateCondition(c, fieldPath.Child("conditions").Index(i))...)
+			allErrs = append(allErrs, validateCondition(c, fieldPath.Child("conditions").Index(i), vsv.isPlus)...)
 		}
 	}
 
@@ -1578,7 +1578,7 @@ func (vsv *VirtualServerValidator) validateMatch(match v1.Match, fieldPath *fiel
 	return allErrs
 }
 
-func validateCondition(condition v1.Condition, fieldPath *field.Path) field.ErrorList {
+func validateCondition(condition v1.Condition, fieldPath *field.Path, isPlus bool) field.ErrorList {
 	allErrs := field.ErrorList{}
 
 	fieldCount := 0
@@ -1605,12 +1605,22 @@ func validateCondition(condition v1.Condition, fieldPath *field.Path) field.Erro
 	}
 
 	if condition.Variable != "" {
-		allErrs = append(allErrs, validateVariableName(condition.Variable, fieldPath.Child("variable"))...)
+		allErrs = append(allErrs, validateVariableName(condition.Variable, fieldPath.Child("variable"), isPlus)...)
+		fieldCount++
+	}
+
+	if condition.JWTClaimPath != "" {
+		allErrs = append(allErrs, validateJWTConditionClaim(condition.JWTClaimPath, fieldPath.Child("jwtClaim"), isPlus)...)
+		fieldCount++
+	}
+
+	if condition.JWTHeader != "" {
+		allErrs = append(allErrs, validateJWTConditionHeader(condition.JWTHeader, fieldPath.Child("jwtHeader"), isPlus)...)
 		fieldCount++
 	}
 
 	if fieldCount != 1 {
-		allErrs = append(allErrs, field.Invalid(fieldPath, "", "must specify exactly one of: `header`, `cookie`, `argument` or `variable`"))
+		allErrs = append(allErrs, field.Invalid(fieldPath, "", "must specify exactly one of: `header`, `cookie`, `argument`, `variable`, `jwtClaim` or `jwtHeader`"))
 	}
 
 	for _, msg := range isValidMatchValue(condition.Value) {
@@ -1664,12 +1674,43 @@ var validVariableNames = map[string]bool{
 	"$scheme":         true,
 }
 
-func validateVariableName(name string, fieldPath *field.Path) field.ErrorList {
+func validateVariableName(name string, fieldPath *field.Path, isPlus bool) field.ErrorList {
 	if !strings.HasPrefix(name, "$") {
 		return field.ErrorList{field.Invalid(fieldPath, name, "must start with `$`")}
 	}
+	// $jwt_claim_<name> and $jwt_header_<name> are NGINX Plus variables. Any other $jwt_ variable,
+	// including $jwt_payload, falls through to the "is not allowed" error below.
+	if nVar := strings.TrimPrefix(name, "$"); strings.HasPrefix(nVar, "jwt_claim_") || strings.HasPrefix(nVar, "jwt_header_") {
+		return validateSpecialVariable(nVar, fieldPath, isPlus)
+	}
 	if _, exists := validVariableNames[name]; !exists {
 		return field.ErrorList{field.Invalid(fieldPath, name, "is not allowed or is not an NGINX variable")}
+	}
+	return nil
+}
+
+// jwtHeaderNameRegexp matches the name of a JOSE header, which NGINX Plus exposes as $jwt_header_<name>.
+var jwtHeaderNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
+
+// validateJWTConditionClaim validates condition.jwtClaim, a claim path such as realm_access.roles.
+// The syntax is shared with JWT policy authorization claims.
+func validateJWTConditionClaim(path string, fieldPath *field.Path, isPlus bool) field.ErrorList {
+	if !isPlus {
+		return field.ErrorList{field.Forbidden(fieldPath, "is only supported in NGINX Plus")}
+	}
+	return validateJWTClaimPath(path, fieldPath)
+}
+
+// validateJWTConditionHeader validates condition.jwtHeader, the name of a JOSE header such as kid.
+func validateJWTConditionHeader(name string, fieldPath *field.Path, isPlus bool) field.ErrorList {
+	if !isPlus {
+		return field.ErrorList{field.Forbidden(fieldPath, "is only supported in NGINX Plus")}
+	}
+	if len(name) > maxJWTClaimNameLength {
+		return field.ErrorList{field.TooLong(fieldPath, name, maxJWTClaimNameLength)}
+	}
+	if !jwtHeaderNameRegexp.MatchString(name) {
+		return field.ErrorList{field.Invalid(fieldPath, name, "must contain only letters, digits and '_'")}
 	}
 	return nil
 }
