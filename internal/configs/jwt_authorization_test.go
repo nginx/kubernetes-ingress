@@ -824,6 +824,90 @@ func TestJWTClaimRegistry_NilAndFork(t *testing.T) {
 	})
 }
 
+// S18 (R10): routing claims register after every policy and never replace one.
+func TestJWTClaimRegistry_Routing(t *testing.T) {
+	t.Parallel()
+
+	set := registrySet
+
+	t.Run("same claim as a policy is shared", func(t *testing.T) {
+		t.Parallel()
+		r := jwtClaimRegistry{}
+		registryAuthz(r, set("a b", "$jwt_x_a_b"))
+		if c := r.claimRouting([]version2.AuthJWTClaimSet{set("a b", "$jwt_x_a_b")}); c != "" {
+			t.Errorf("the same claim must not conflict: %s", c)
+		}
+		if !r["$jwt_x_a_b"].authorization {
+			t.Error("a routing claim must not take over an authorization claim")
+		}
+	})
+
+	t.Run("different claim of a policy conflicts and registers nothing", func(t *testing.T) {
+		t.Parallel()
+		r := jwtClaimRegistry{}
+		r.claimRateLimit(set("a-b", "$jwt_x_a_b"))
+		c := r.claimRouting([]version2.AuthJWTClaimSet{set("c", "$jwt_x_c"), set("a b", "$jwt_x_a_b")})
+		if c == "" || !strings.Contains(c, `"a b"`) || !strings.Contains(c, `"a-b"`) {
+			t.Errorf("want a conflict naming both claims, got %q", c)
+		}
+		if _, ok := r["$jwt_x_c"]; ok {
+			t.Error("a conflicting route must register none of its claims")
+		}
+	})
+
+	t.Run("case-insensitive and within one route", func(t *testing.T) {
+		t.Parallel()
+		r := jwtClaimRegistry{}
+		if c := r.claimRouting([]version2.AuthJWTClaimSet{set("Role", "$jwt_x_Role"), set("role", "$jwt_x_role")}); c == "" {
+			t.Error("Role and role share a variable and must conflict")
+		}
+	})
+
+	t.Run("later routes see earlier routing claims", func(t *testing.T) {
+		t.Parallel()
+		r := jwtClaimRegistry{}
+		if c := r.claimRouting([]version2.AuthJWTClaimSet{set("a b", "$jwt_x_a_b")}); c != "" {
+			t.Fatal(c)
+		}
+		if c := r.claimRouting([]version2.AuthJWTClaimSet{set("a_b", "$jwt_x_a_b")}); c == "" {
+			t.Error("a second routing claim on the same variable must conflict")
+		}
+	})
+
+	t.Run("nil registry accepts everything", func(t *testing.T) {
+		t.Parallel()
+		var r jwtClaimRegistry
+		if c := r.claimRouting([]version2.AuthJWTClaimSet{set("a", "$jwt_x_a")}); c != "" {
+			t.Error(c)
+		}
+	})
+}
+
+// S29: entry locations of JWT routes get the reset by the same rule as other locations.
+func TestAddJWTRequireResetToEntries(t *testing.T) {
+	t.Parallel()
+
+	server := &version2.JWTAuth{Realm: "s", RequireVariable: "$authz"}
+	entries := []version2.InternalRedirectLocation{
+		{Path: "/plain", JWTAuth: &version2.JWTAuth{Realm: "r"}},
+		{Path: "/own-policy", ValidateBeforeRouting: true, JWTAuth: &version2.JWTAuth{Realm: "r"}},
+		{Path: "/own-requirement", ValidateBeforeRouting: true, JWTAuth: &version2.JWTAuth{Realm: "r", RequireVariable: "$r"}},
+		{Path: "/inherits-server", ValidateBeforeRouting: true},
+	}
+	if !addJWTRequireResetToEntries(entries, server, "$reset") {
+		t.Fatal("want a reset to be reported")
+	}
+	want := map[string]string{"/plain": "", "/own-policy": "$reset", "/own-requirement": "", "/inherits-server": ""}
+	for _, e := range entries {
+		if e.JWTRequireReset != want[e.Path] {
+			t.Errorf("%s JWTRequireReset = %q, want %q", e.Path, e.JWTRequireReset, want[e.Path])
+		}
+	}
+	if addJWTRequireResetToEntries(entries[:1], server, "$reset") {
+		t.Error("an entry without ValidateBeforeRouting renders no policies and needs no reset")
+	}
+}
+
 func TestJWTRequireResetNeeded(t *testing.T) {
 	t.Parallel()
 

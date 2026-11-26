@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -261,6 +262,36 @@ func TestVariableNamerSafeNsName(t *testing.T) {
 			variableNamer.safeNsName,
 			expected,
 		)
+	}
+}
+
+// S26: a '.' would end the NGINX variable name, so dotted namespaces and names must be encoded.
+func TestVariableNamerSafeNsName_DottedNames(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		namespace, name, expected string
+	}{
+		{"default", "cafe.v1", "default_cafe_v1"},
+		{"my.ns", "cafe-v1", "my_ns_cafe_v1"},
+	}
+	valid := regexp.MustCompile(`^\$vs_[A-Za-z0-9_]+$`)
+	for _, test := range tests {
+		vs := conf_v1.VirtualServer{ObjectMeta: meta_v1.ObjectMeta{Name: test.name, Namespace: test.namespace}}
+		namer := NewVSVariableNamer(&vs)
+		if namer.safeNsName != test.expected {
+			t.Errorf("NewVSVariableNamer(%s/%s).safeNsName = %q, want %q", test.namespace, test.name, namer.safeNsName, test.expected)
+		}
+		for _, v := range []string{
+			namer.GetNameForVariableForMatchesRouteMainMap(0),
+			namer.GetNameForVariableForMatchesRouteMap(0, 1, 2),
+			namer.GetNameForSplitClientVariable(0),
+			namer.GetNameOfMapForSplitClientIndex(0),
+			namer.GetNameOfKeyvalForSplitClientIndex(0),
+		} {
+			if !valid.MatchString(v) {
+				t.Errorf("%q is not a valid NGINX variable name", v)
+			}
+		}
 	}
 }
 
