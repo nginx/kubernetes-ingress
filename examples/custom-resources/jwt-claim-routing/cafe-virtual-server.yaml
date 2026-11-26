@@ -1,0 +1,40 @@
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata:
+  name: cafe
+spec:
+  host: cafe.example.com
+  upstreams:
+  - name: staff
+    service: staff-svc
+    port: 80
+  - name: premium
+    service: premium-svc
+    port: 80
+  - name: regular
+    service: regular-svc
+    port: 80
+  routes:
+  - path: /coffee
+    policies:
+    - name: cafe-jwt # required: JWT conditions without a JWT policy return 500
+    matches:
+    - conditions: # array claim contains "barista"
+      - jwtClaim: realm_access.roles
+        value: "~(^|[ ,])barista([ ,]|$)"
+      action:
+        pass: staff
+    - conditions: # nested claim, case-sensitive
+      - jwtClaim: user_details.level
+        value: "~^Premium$"
+      action:
+        proxy:
+          upstream: premium
+          requestHeaders:
+            set:
+            - name: X-Client
+              value: ${jwt_claim_sub}
+    action:
+      pass: regular
+  - path: /tea
+    route: default/tea
