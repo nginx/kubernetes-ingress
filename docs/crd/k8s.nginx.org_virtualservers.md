@@ -113,6 +113,8 @@ The `.spec` object supports the following fields:
 | `routes[].matches[].conditions[].argument` | `string` | The name of an argument. Must consist of alphanumeric characters or _. |
 | `routes[].matches[].conditions[].cookie` | `string` | The name of a cookie. Must consist of alphanumeric characters or _. |
 | `routes[].matches[].conditions[].header` | `string` | The name of a header. Must consist of alphanumeric characters or -. |
+| `routes[].matches[].conditions[].jwtClaim` | `string` | The path of a JWT claim. Nested claims are separated by ".", for example realm_access.roles. The claim is read from the token after it is validated by the JWT policy of the route. Requires NGINX Plus and a JWT policy. |
+| `routes[].matches[].conditions[].jwtHeader` | `string` | The name of a JWT JOSE header, for example kid. The header is read from the token after it is validated by the JWT policy of the route. Requires NGINX Plus and a JWT policy. |
 | `routes[].matches[].conditions[].value` | `string` | The value to match the condition against. |
 | `routes[].matches[].conditions[].variable` | `string` | The name of an NGINX variable. Must start with $. |
 | `routes[].matches[].splits` | `array` | The splits configuration for traffic splitting. Must include at least 2 splits. |

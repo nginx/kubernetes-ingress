@@ -2477,6 +2477,25 @@ spec:
                                   description: The name of a header. Must consist
                                     of alphanumeric characters or -.
                                   type: string
+                                jwtClaim:
+                                  description: The path of a JWT claim. Nested claims
+                                    are separated by ".", for example realm_access.roles.
+                                    The claim is read from the token after it is validated
+                                    by the JWT policy of the route. Requires NGINX
+                                    Plus and a JWT policy.
+                                  maxLength: 253
+                                  minLength: 1
+                                  pattern: ^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$
+                                  type: string
+                                jwtHeader:
+                                  description: The name of a JWT JOSE header, for
+                                    example kid. The header is read from the token
+                                    after it is validated by the JWT policy of the
+                                    route. Requires NGINX Plus and a JWT policy.
+                                  maxLength: 253
+                                  minLength: 1
+                                  pattern: ^[a-zA-Z0-9_]+$
+                                  type: string
                                 value:
                                   description: The value to match the condition against.
                                   type: string
@@ -3885,6 +3904,25 @@ spec:
                                 header:
                                   description: The name of a header. Must consist
                                     of alphanumeric characters or -.
+                                  type: string
+                                jwtClaim:
+                                  description: The path of a JWT claim. Nested claims
+                                    are separated by ".", for example realm_access.roles.
+                                    The claim is read from the token after it is validated
+                                    by the JWT policy of the route. Requires NGINX
+                                    Plus and a JWT policy.
+                                  maxLength: 253
+                                  minLength: 1
+                                  pattern: ^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$
+                                  type: string
+                                jwtHeader:
+                                  description: The name of a JWT JOSE header, for
+                                    example kid. The header is read from the token
+                                    after it is validated by the JWT policy of the
+                                    route. Requires NGINX Plus and a JWT policy.
+                                  maxLength: 253
+                                  minLength: 1
+                                  pattern: ^[a-zA-Z0-9_]+$
                                   type: string
                                 value:
                                   description: The value to match the condition against.
