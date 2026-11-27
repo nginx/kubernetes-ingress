@@ -1119,7 +1119,6 @@ func (vsc *virtualServerConfigurator) GenerateVirtualServerConfig(
 			}
 
 			if len(r.Matches) > 0 {
-				// ownerDetails names the parent VirtualServer: claim variables are per VirtualServer.
 				cfg := generateMatchesConfig(rc, r, VariableNamer, matchesRoutes, len(splitClients), len(returnLocations),
 					vsc.DynamicWeightChangesReload, ownerDetails)
 				addPoliciesCfgToLocations(routePoliciesCfg, cfg.Locations)
@@ -1169,7 +1168,7 @@ func (vsc *virtualServerConfigurator) GenerateVirtualServerConfig(
 		}
 	}
 
-	// R10: routing claims register after every policy, and render after every policy claim set.
+	// Routing claims go after all policy claims, so they never displace one.
 	authJWTClaimSets = append(authJWTClaimSets,
 		vsc.registerJWTRoutingClaims(jwtRoutes, jwtClaims, internalRedirectLocations, locations)...)
 
@@ -1720,23 +1719,17 @@ func addPoliciesCfgToLocation(cfg policiesCfg, location *version2.Location) {
 	}
 }
 
-// jwtRoutingRoute records a route that matches on JWT claims, for the passes that run after all routes:
-// claim registration (R10) and the auth_jwt_require reset (S29).
+// jwtRoutingRoute is a route that matches on JWT claims.
 type jwtRoutingRoute struct {
 	path        string
 	owner       runtime.Object
 	claimSets   []version2.AuthJWTClaimSet
 	entryIndex  int
 	targetIndex []int
-	// failed is set when the route already fails closed (R3), so its claims are not registered.
-	failed bool
+	failed      bool
 }
 
-// jwtRoutingFailure returns why a route with JWT conditions cannot validate the token before routing (R3),
-// or "" if it can. Its effective JWT validation must be a JWTAuth policy: OIDC validates a different token.
-//
-// A route inherits spec-level legacy OIDC through route.OIDC. A spec-level native OIDC provider renders
-// auth_oidc in the server block, which every location inherits unless it sets its own.
+// jwtRoutingFailure returns why a JWT route cannot validate the token, or "". OIDC validates a different token.
 func jwtRoutingFailure(route, spec policiesCfg) string {
 	if route.OIDC != nil || route.OIDCProvider != nil || spec.OIDCProvider != nil {
 		return "uses OIDC"
@@ -1747,7 +1740,6 @@ func jwtRoutingFailure(route, spec policiesCfg) string {
 	return ""
 }
 
-// effectiveJWTAuth returns the JWT policy that validates the token in a route's locations.
 func effectiveJWTAuth(route, spec policiesCfg) *version2.JWTAuth {
 	if route.JWTAuth.Auth != nil {
 		return route.JWTAuth.Auth
@@ -1755,9 +1747,7 @@ func effectiveJWTAuth(route, spec policiesCfg) *version2.JWTAuth {
 	return spec.JWTAuth.Auth
 }
 
-// generateJWTRoutingEntry turns the entry location of a route with JWT conditions into one that enforces the
-// route's policies before routing (R1, R2). Policies that the route does not set are inherited from the
-// server, as in the target locations. The action settings of the targets are not rendered here.
+// generateJWTRoutingEntry adds the route's policies to its entry location.
 func generateJWTRoutingEntry(irl version2.InternalRedirectLocation, route, spec policiesCfg, targets []version2.Location,
 	errorPages []version2.ErrorPage, dos *version2.Dos, addHeaderInherit string,
 ) version2.InternalRedirectLocation {
@@ -1774,8 +1764,7 @@ func generateJWTRoutingEntry(irl version2.InternalRedirectLocation, route, spec 
 	irl.AddHeaderInherit = addHeaderInherit
 	irl.ErrorPages = errorPages
 
-	// R8: limit_req and limit_conn run once per request. A spec-level limit inherited by the entry would run
-	// there and the target's route limit would be skipped, so the route's limits move to the entry only then.
+	// Limits run once per request: an inherited spec limit in the entry would skip the route's limit in the target.
 	if len(route.RateLimit.Reqs) > 0 && len(spec.RateLimit.Reqs) > 0 {
 		irl.LimitReqs = route.RateLimit.Reqs
 		irl.LimitReqOptions = route.RateLimit.Options
@@ -1785,7 +1774,6 @@ func generateJWTRoutingEntry(irl version2.InternalRedirectLocation, route, spec 
 		irl.LimitConnOptions = route.ConnectionLimit.Options
 	}
 
-	// CORS headers only: action response headers belong to the targets.
 	if len(route.CORSHeaders) > 0 {
 		irl.AddHeaders = append(irl.AddHeaders, route.CORSHeaders...)
 		irl.CORSEnabled = true
@@ -1805,7 +1793,7 @@ func generateJWTRoutingEntry(irl version2.InternalRedirectLocation, route, spec 
 	return irl
 }
 
-// failJWTRoutingRoute makes the entry and the targets of a JWT route return 500 (R3, R10).
+// failJWTRoutingRoute makes the route return 500.
 func failJWTRoutingRoute(r *jwtRoutingRoute, internalRedirectLocations []version2.InternalRedirectLocation, locations []version2.Location) {
 	r.failed = true
 	errReturn := &version2.Return{Code: 500}
@@ -1815,8 +1803,7 @@ func failJWTRoutingRoute(r *jwtRoutingRoute, internalRedirectLocations []version
 	}
 }
 
-// addJWTRoutingRoute records a JWT route and appends its entry location, failing closed when the route cannot
-// validate the token (R3). The route's target locations must already be appended to locations.
+// addJWTRoutingRoute appends the route's entry location. Its targets must already be in locations.
 func (vsc *virtualServerConfigurator) addJWTRoutingRoute(
 	routes []jwtRoutingRoute, cfg routingCfg, routePath string, owner runtime.Object,
 	route, spec policiesCfg, errorPages []version2.ErrorPage, dos *version2.Dos, addHeaderInherit string,
@@ -1839,16 +1826,13 @@ func (vsc *virtualServerConfigurator) addJWTRoutingRoute(
 		vsc.addWarningf(owner, "Route %s matches on JWT claims or headers but %s; requests to it return 500", routePath, reason)
 		failJWTRoutingRoute(&r, internalRedirectLocations, locations)
 	} else if auth := effectiveJWTAuth(route, spec); auth.JwksURI.JwksHost != "" && auth.KeyCache == "" {
-		// R5: the token is validated in the entry and again in the target; without a key cache, each fetches the JWKS.
 		vsc.addWarningf(owner, "Route %s matches on JWT claims with a JWT policy that uses jwksURI without keyCache; set keyCache to avoid fetching the JWKS twice per request", routePath)
 	}
 
 	return append(routes, r), internalRedirectLocations
 }
 
-// registerJWTRoutingClaims registers the claims of JWT routes after every policy (R10), so a routing claim
-// never rejects or replaces a policy's claim. A route whose claim collides fails closed. It returns the claim
-// sets to render, which come after every policy claim set.
+// registerJWTRoutingClaims fails routes whose claims collide and returns the claim sets to render.
 func (vsc *virtualServerConfigurator) registerJWTRoutingClaims(routes []jwtRoutingRoute, jwtClaims jwtClaimRegistry,
 	internalRedirectLocations []version2.InternalRedirectLocation, locations []version2.Location,
 ) []version2.AuthJWTClaimSet {
@@ -2559,9 +2543,7 @@ type routingCfg struct {
 	KeyValZones              []version2.KeyValZone
 	KeyVals                  []version2.KeyVal
 	TwoWaySplitClients       []version2.TwoWaySplitClients
-	// AuthJWTClaimSets are the claim variables of jwtClaim conditions. They are registered and rendered
-	// after every policy, see jwtRoutingRoute.
-	AuthJWTClaimSets []version2.AuthJWTClaimSet
+	AuthJWTClaimSets         []version2.AuthJWTClaimSet
 }
 
 func generateSplits(
@@ -2899,8 +2881,6 @@ func generateMatchesConfig(rc locationContext, route conf_v1.Route, VariableName
 	}
 }
 
-// isJWTCondition reports whether a match condition reads a JWT claim or JOSE header. Routes with such
-// conditions validate the token before routing.
 func isJWTCondition(c conf_v1.Condition) bool {
 	return c.JWTClaimPath != "" || c.JWTHeader != "" || strings.HasPrefix(c.Variable, "$jwt_")
 }
@@ -2916,13 +2896,10 @@ func routeHasJWTConditions(route conf_v1.Route) bool {
 	return false
 }
 
-// generateParametersForJWTMatchesRouteMap adds an exact "" key before the value key, because map checks
-// exact keys before regular expressions: a missing claim then never matches a value, a negated value or a
-// regular expression. Only the value "" matches a missing claim, and it already is that key.
+// generateParametersForJWTMatchesRouteMap makes a missing claim match only the value "".
 func generateParametersForJWTMatchesRouteMap(matchedValue string, successfulResult string) []version2.Parameter {
 	params := generateParametersForMatchesRouteMap(matchedValue, successfulResult)
 	if value, _ := generateValueForMatchesRouteMap(matchedValue); value == `""` {
-		// "" and "!": the value key already is the empty key, and a duplicate key fails the reload.
 		return params
 	}
 	return append([]version2.Parameter{{Value: `""`, Result: "0"}}, params...)
@@ -2993,7 +2970,6 @@ func getNameForSourceForMatchesRouteMapFromCondition(condition conf_v1.Condition
 		return fmt.Sprintf("$jwt_header_%s", condition.JWTHeader)
 	}
 
-	// jwtClaim sources are claim set variables, which need the owner; generateMatchesConfig sets them.
 	return condition.Variable
 }
 
