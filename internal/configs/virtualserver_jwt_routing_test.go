@@ -1,6 +1,7 @@
 package configs
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -12,13 +13,11 @@ import (
 	meta_v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// Tests for JWT claim routing (#11175). Scenario IDs refer to
-// docs/developer/jwt-claim-routing-high-level-design.md.
+// Scenario IDs refer to docs/developer/jwt-claim-routing-high-level-design.md.
 
 const jwtRoutingEntryReset = "$jwt_authz_none_default_cafe"
 
-// jwtRoutingVS returns a VirtualServer whose /coffee route matches on the given conditions and whose
-// /tea route has no matches.
+// jwtRoutingVS matches /coffee on conditions; /tea has no matches.
 func jwtRoutingVS(specPolicies, coffeePolicies []string, conditions []conf_v1.Condition, policies ...*conf_v1.Policy) VirtualServerEx {
 	vsEx := jwtVS(specPolicies, map[string][]string{"/coffee": coffeePolicies}, policies...)
 	vsEx.VirtualServer.Spec.Upstreams = append(vsEx.VirtualServer.Spec.Upstreams, conf_v1.Upstream{Name: "premium", Service: "premium-svc", Port: 80})
@@ -94,8 +93,7 @@ func corsPolicy(name string) *conf_v1.Policy {
 	}
 }
 
-// S1, S2: a jwtClaim condition reads a claim set variable keyed on the parent VirtualServer, and the
-// map rejects a missing claim before the value check (R9).
+// S1, S2, R9.
 func TestJWTRouting_ClaimConditionMap(t *testing.T) {
 	t.Parallel()
 
@@ -357,8 +355,7 @@ func assertJWTRouteFailsClosed(t *testing.T, cfg version2.VirtualServerConfig, w
 	}
 }
 
-// S18 (R10): a routing claim that collides with another claim path fails closed, in either route order, and
-// never changes the other feature.
+// S18 (R10): only the routing route fails, in either route order.
 func TestJWTRouting_ClaimCollisions(t *testing.T) {
 	t.Parallel()
 
@@ -528,5 +525,46 @@ func TestJWTRouting_NonJWTRoutesUnchanged(t *testing.T) {
 	}
 	if len(cfg.AuthJWTClaimSets) != 0 {
 		t.Errorf("AuthJWTClaimSets = %v", cfg.AuthJWTClaimSets)
+	}
+}
+
+// S1, S5, S26: generated config rendered through the NGINX Plus template.
+func TestJWTRouting_RendersThroughTemplate(t *testing.T) {
+	t.Parallel()
+
+	executor, err := version2.NewTemplateExecutor("version2/nginx-plus.virtualserver.tmpl", "version2/nginx-plus.transportserver.tmpl", "version2/oidc.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vsEx := jwtRoutingVS(nil, []string{"jwt"}, []conf_v1.Condition{
+		{JWTClaimPath: "user_details.level", Value: "~^Premium$"},
+		{JWTHeader: "kid", Value: "0001"},
+	}, jwtPolicy("jwt", nil))
+	vsEx.VirtualServer.Name = "cafe.v1"
+
+	cfg, warnings := generateJWTTestConfig(t, vsEx)
+	if len(warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", warnings)
+	}
+	data, err := executor.ExecuteVirtualServerTemplate(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := string(data)
+
+	for _, want := range []string{
+		"auth_jwt_claim_set $jwt_default_cafe_v1_vs_user_details_level user_details level;",
+		"map $jwt_default_cafe_v1_vs_user_details_level $vs_default_cafe_v1_matches_0_match_0_cond_0 {",
+		"map $jwt_header_kid $vs_default_cafe_v1_matches_0_match_0_cond_1 {",
+		"internal_redirect $vs_default_cafe_v1_matches_0$is_args$args;",
+	} {
+		if !strings.Contains(conf, want) {
+			t.Errorf("missing %q in:\n%s", want, conf)
+		}
+	}
+	// Upstream names may contain '.', variable names may not.
+	if v := regexp.MustCompile(`\$[A-Za-z0-9_]*cafe\.v1`).FindString(conf); v != "" {
+		t.Errorf("a '.' would end the NGINX variable name %q", v)
 	}
 }

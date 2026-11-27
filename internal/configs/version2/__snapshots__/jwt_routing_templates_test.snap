@@ -1,0 +1,267 @@
+
+[TestVirtualServerForNginxPlusJWTRoutingEntry - 1]
+
+upstream coffee-v1 {
+    zone coffee-v1 ;
+    server 10.0.0.31:8001 max_fails=0 fail_timeout= max_conns=0;
+}
+
+auth_jwt_claim_set $jwt_default_cafe_vs_user_details_level user_details level;
+map $jwt_default_cafe_vs_user_details_level $vs_default_cafe_matches_0_match_0_cond_0 {
+    "" 0;
+    "~^Premium$" 1;
+    default 0;
+}
+map $vs_default_cafe_matches_0_match_0_cond_0 $vs_default_cafe_matches_0 {
+    ~^1 /internal_location_matches_0_match_0;
+    default /internal_location_matches_0_default;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+
+
+    server_name cafe.example.com;
+    status_zone "cafe.example.com";
+    set $resource_type "virtualserver";
+    set $resource_name "cafe";
+    set $resource_namespace "default";
+    set $service "-";
+
+    server_tokens "";
+    location "/coffee" {
+        auth_jwt "cafe";
+        auth_jwt_key_file /etc/nginx/secrets/default-jwk;
+        auth_jwt_require $jwt_authz_default_cafe_vs_default_route_jwt error=403;
+        client_max_body_size 0;
+        internal_redirect $vs_default_cafe_matches_0$is_args$args;
+    }
+
+    
+
+    
+    location "/internal_location_matches_0_match_0" {
+        set $service "coffee-svc";
+        status_zone "coffee-svc";
+        internal;
+        auth_jwt "cafe";
+        auth_jwt_key_file /etc/nginx/secrets/default-jwk;
+        auth_jwt_require $jwt_authz_default_cafe_vs_default_route_jwt error=403;
+
+        
+        set $default_connection_header close;
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 31s;
+        proxy_send_timeout 32s;
+        client_max_body_size 1m;
+
+        proxy_buffering off;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $vs_connection_header;
+        proxy_pass_request_headers off;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Host "$host";
+        proxy_pass http://coffee-v1;
+        proxy_next_upstream ;
+        proxy_next_upstream_timeout ;
+        proxy_next_upstream_tries 0;
+    }
+    location "/internal_location_matches_0_default" {
+        set $service "coffee-svc";
+        status_zone "coffee-svc";
+        internal;
+        auth_jwt "cafe";
+        auth_jwt_key_file /etc/nginx/secrets/default-jwk;
+        auth_jwt_require $jwt_authz_default_cafe_vs_default_route_jwt error=403;
+
+        
+        set $default_connection_header close;
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 31s;
+        proxy_send_timeout 32s;
+        client_max_body_size 1m;
+
+        proxy_buffering off;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $vs_connection_header;
+        proxy_pass_request_headers off;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Host "$host";
+        proxy_pass http://coffee-v1;
+        proxy_next_upstream ;
+        proxy_next_upstream_timeout ;
+        proxy_next_upstream_tries 0;
+    }
+}
+
+---
+
+[TestVirtualServerForNginxPlusJWTRoutingEntryPolicies - 1]
+
+upstream coffee-v1 {
+    zone coffee-v1 ;
+    server 10.0.0.31:8001 max_fails=0 fail_timeout= max_conns=0;
+}
+
+auth_jwt_claim_set $jwt_default_cafe_vs_user_details_level user_details level;
+map $jwt_default_cafe_vs_user_details_level $vs_default_cafe_matches_0_match_0_cond_0 {
+    "" 0;
+    "~^Premium$" 1;
+    default 0;
+}
+map $vs_default_cafe_matches_0_match_0_cond_0 $vs_default_cafe_matches_0 {
+    ~^1 /internal_location_matches_0_match_0;
+    default /internal_location_matches_0_default;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+
+
+    server_name cafe.example.com;
+    status_zone "cafe.example.com";
+    set $resource_type "virtualserver";
+    set $resource_name "cafe";
+    set $resource_namespace "default";
+    set $service "-";
+
+    server_tokens "";
+    location "/coffee" {
+        add_header_inherit merge;
+        auth_request "/_external_auth_route";
+        error_page 401 = @external_auth_unauthorized;
+        allow 10.0.0.0/8;
+        deny all;
+        limit_req_log_level error;
+        limit_req_status 429;
+        limit_req zone=pol_rl_default_route_rl_default_cafe_vs burst=5;
+        limit_conn_dry_run off;
+        limit_conn_log_level error;
+        limit_conn_status 503;
+        limit_conn pol_cl_default_route_cl 5;
+        auth_jwt "cafe";
+        auth_jwt_key_file /etc/nginx/secrets/default-jwk;
+        auth_jwt_require $jwt_authz_default_cafe_vs_default_route_jwt error=403;
+        auth_basic "route";
+        auth_basic_user_file /etc/nginx/secrets/default-route-htpasswd;
+        app_protect_enable on;
+        app_protect_policy_file /etc/nginx/waf/nac-policies/default-route;
+        error_page 400 = @grpc_internal;
+        error_page 401 = @grpc_unauthenticated;
+        error_page 403 = @grpc_permission_denied;
+        error_page 404 = @grpc_unimplemented;
+        error_page 429 = @grpc_unavailable;
+        error_page 502 = @grpc_unavailable;
+        error_page 503 = @grpc_unavailable;
+        error_page 504 = @grpc_unavailable;
+        error_page 405 = @grpc_internal;
+        error_page 408 = @grpc_deadline_exceeded;
+        error_page 413 = @grpc_resource_exhausted;
+        error_page 414 = @grpc_resource_exhausted;
+        error_page 415 = @grpc_internal;
+        error_page 426 = @grpc_internal;
+        error_page 495 = @grpc_unauthenticated;
+        error_page 496 = @grpc_unauthenticated;
+        error_page 497 = @grpc_internal;
+        error_page 500 = @grpc_internal;
+        error_page 501 = @grpc_internal;
+        app_protect_dos_enable on;
+        app_protect_dos_name "route-dos";
+
+            
+        error_page 401 403 =200 "@error_page_0_0";
+        add_header Access-Control-Allow-Origin "https://example.com" always;
+        # CORS configuration per enable-cors.org
+        # Handle CORS preflight OPTIONS requests
+        if ($request_method = 'OPTIONS') {
+            add_header Access-Control-Allow-Origin "https://example.com";
+            add_header Content-Type text/plain;
+            add_header Content-Length 0;
+            return 204;
+        }
+        set $hsts_header_val "";
+        proxy_hide_header Strict-Transport-Security;
+        if ($https = on) {
+            set $hsts_header_val "max-age=2592000";
+        }
+        add_header Strict-Transport-Security "$hsts_header_val" always;
+        client_max_body_size 0;
+        internal_redirect $vs_default_cafe_matches_0$is_args$args;
+    }
+
+    
+
+    
+    location "/internal_location_matches_0_match_0" {
+        set $service "coffee-svc";
+        status_zone "coffee-svc";
+        internal;
+        auth_jwt "cafe";
+        auth_jwt_key_file /etc/nginx/secrets/default-jwk;
+        auth_jwt_require $jwt_authz_default_cafe_vs_default_route_jwt error=403;
+
+        
+        set $default_connection_header close;
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 31s;
+        proxy_send_timeout 32s;
+        client_max_body_size 1m;
+
+        proxy_buffering off;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $vs_connection_header;
+        proxy_pass_request_headers off;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Host "$host";
+        proxy_pass http://coffee-v1;
+        proxy_next_upstream ;
+        proxy_next_upstream_timeout ;
+        proxy_next_upstream_tries 0;
+    }
+    location "/internal_location_matches_0_default" {
+        set $service "coffee-svc";
+        status_zone "coffee-svc";
+        internal;
+        auth_jwt "cafe";
+        auth_jwt_key_file /etc/nginx/secrets/default-jwk;
+        auth_jwt_require $jwt_authz_default_cafe_vs_default_route_jwt error=403;
+
+        
+        set $default_connection_header close;
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 31s;
+        proxy_send_timeout 32s;
+        client_max_body_size 1m;
+
+        proxy_buffering off;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $vs_connection_header;
+        proxy_pass_request_headers off;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Host "$host";
+        proxy_pass http://coffee-v1;
+        proxy_next_upstream ;
+        proxy_next_upstream_timeout ;
+        proxy_next_upstream_tries 0;
+    }
+}
+
+---
