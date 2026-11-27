@@ -558,8 +558,45 @@ server {
 
     {{- range $l := $s.InternalRedirectLocations }}
     location {{ makeLocationPath $l.Path }} {
+        {{- if $l.ValidateBeforeRouting }}
+        {{- /* internal_redirect runs after the access checks; rewrite runs before them. */}}
+        {{- if $l.AddHeaderInherit }}
+        add_header_inherit {{ $l.AddHeaderInherit }};
+        {{- end }}
+        {{- template "locationExternalAuth" $l }}
+        {{- template "locationPoliciesErrorReturn" $l }}
+        {{- template "locationAccess" $l }}
+        {{- template "locationLimitReq" $l }}
+        {{- if $l.LimitConns }}
+        {{- template "locationLimitConn" $l }}
+        {{- end }}
+        {{- template "jwtAuth" (jwtAuthBlock $l.JWTAuth "        ") }}
+        {{- with $l.JWTRequireReset }}
+        auth_jwt_require {{ . }};
+        {{- end }}
+        {{- template "locationBasicAuth" $l }}
+        {{- if $l.APIKey }}
+        {{- template "locationAPIKey" $l }}
+        {{- else }}
+        {{- with $s.APIKey }}
+        set $header_query_value {{ makeHeaderQueryValue $s.APIKey }};
+        {{- end }}
+        {{- end }}
+        {{- template "locationWAF" $l }}
+        {{- if $l.GRPCErrorPages }}
+        {{- template "locationGRPCErrorPages" }}
+        {{- end }}
+        {{- template "locationDos" $l }}
+        {{- template "locationErrorPages" $l }}
+        {{- template "locationAddHeaders" $l }}
+        {{- template "locationCORS" $l }}
+        {{- template "locationHSTS" $l }}
+        client_max_body_size 0;
+        internal_redirect {{ $l.Destination }}$is_args$args;
+        {{- else }}
         client_max_body_size 0;
         rewrite ^ {{ $l.Destination }} last;
+        {{- end }}
     }
     {{- end }}
 
@@ -1047,9 +1084,7 @@ server {
 {{- end }}
 {{- end }}
 {{- end }}
-{{- /* Route policy sections shared by a route's target locations and, for routes that match on JWT
-       claims, its entry location. Each define reads only fields that exist on both Location and
-       InternalRedirectLocation: a missing field would abort rendering of the whole VirtualServer. */}}
+{{- /* Used with Location and InternalRedirectLocation: reference only fields both have. */}}
 {{- define "locationExternalAuth" }}
         {{- if .ExternalAuth }}
         auth_request {{ printf "%q" .ExternalAuth.URI.InternalPath }};
