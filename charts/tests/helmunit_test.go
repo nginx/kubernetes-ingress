@@ -288,6 +288,11 @@ func TestHelmNICTemplate(t *testing.T) {
 			releaseName: "batch-reload-window",
 			namespace:   "default",
 		},
+		"tlsPassthroughLegacySocketNames": {
+			valuesFile:  "testdata/tls-passthrough-legacy-socket-names.yaml",
+			releaseName: "tls-passthrough-legacy-socket-names",
+			namespace:   "default",
+		},
 	}
 
 	// Path to the helm chart we will test

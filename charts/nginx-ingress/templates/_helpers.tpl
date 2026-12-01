@@ -421,6 +421,7 @@ Build the args for the service binary.
 - -enable-tls-passthrough={{ .Values.controller.enableTLSPassthrough }}
 {{- if .Values.controller.enableTLSPassthrough }}
 - -tls-passthrough-port={{ .Values.controller.tlsPassthroughPort }}
+- -tls-passthrough-hashed-socket-names={{ .Values.controller.tlsPassthroughHashedSocketNames }}
 {{- end }}
 - -enable-cert-manager={{ .Values.controller.enableCertManager }}
 - -enable-oidc={{ .Values.controller.enableOIDC }}

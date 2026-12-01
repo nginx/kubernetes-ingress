@@ -64,7 +64,7 @@ func newVSRStatusTestLBC(tb testing.TB) (*LoadBalancerController, *fake_v1.Clien
 			true, false, false,
 			validation.NewVirtualServerValidator(),
 			validation.NewGlobalConfigurationValidator(map[int]bool{}),
-			validation.NewTransportServerValidator(false, false, false),
+			validation.NewTransportServerValidator(false, false, false, true),
 			false, false, false, false, false, false,
 		),
 		recorder:                  record.NewFakeRecorder(100),
