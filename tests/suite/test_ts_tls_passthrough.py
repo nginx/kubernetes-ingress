@@ -4,7 +4,7 @@ from pprint import pprint
 import pytest
 from settings import DEPLOYMENTS, TEST_DATA
 from suite.fixtures.fixtures import PublicEndpoint
-from suite.utils.custom_resources_utils import create_ts_from_yaml, delete_ts, read_ts
+from suite.utils.custom_resources_utils import create_ts_from_yaml, delete_ts, read_ts, wait_for_resource_status
 from suite.utils.resources_utils import (
     IC_SELECTOR,
     create_items_from_yaml,
@@ -281,8 +281,7 @@ class TestTransportServerTlsPassthrough:
         ts_long_name = create_ts_from_yaml(kube_apis.custom_objects, TS_LONG_NAME_SRC, test_namespace)
         name = ts_long_name["metadata"]["name"]
         try:
-            wait_before_test()
-            response = read_ts(kube_apis.custom_objects, test_namespace, name)
+            response = wait_for_resource_status(kube_apis.custom_objects, test_namespace, "transportservers", name)
             assert response["status"]["reason"] == "AddedOrUpdated" and response["status"]["state"] == "Valid"
 
             ic_pod_name = get_first_pod_name(kube_apis.v1, ingress_controller_prerequisites.namespace, IC_SELECTOR)
@@ -331,7 +330,7 @@ class TestTransportServerTlsPassthroughLegacySocketNames:
         Test a TransportServer that fits the legacy unix socket path keeps the <namespace>_<name> socket.
         """
         name = transport_server_tls_passthrough_setup.name
-        response = read_ts(kube_apis.custom_objects, test_namespace, name)
+        response = wait_for_resource_status(kube_apis.custom_objects, test_namespace, "transportservers", name)
         assert response["status"]["reason"] == "AddedOrUpdated" and response["status"]["state"] == "Valid"
 
         ic_pod_name = get_first_pod_name(kube_apis.v1, ingress_controller_prerequisites.namespace, IC_SELECTOR)
@@ -360,8 +359,9 @@ class TestTransportServerTlsPassthroughLegacySocketNames:
         """
         ts_long_name = create_ts_from_yaml(kube_apis.custom_objects, TS_LONG_NAME_SRC, test_namespace)
         try:
-            wait_before_test()
-            response = read_ts(kube_apis.custom_objects, test_namespace, ts_long_name["metadata"]["name"])
+            response = wait_for_resource_status(
+                kube_apis.custom_objects, test_namespace, "transportservers", ts_long_name["metadata"]["name"]
+            )
             assert (
                 response["status"]["reason"] == "Rejected"
                 and response["status"]["state"] == "Invalid"
