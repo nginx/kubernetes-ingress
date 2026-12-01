@@ -1,6 +1,7 @@
 package configs
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"sort"
 	"strings"
@@ -48,6 +49,7 @@ type transportServerConfigParams struct {
 	isResolverConfigured   bool
 	isDynamicReloadEnabled bool
 	staticSSLPath          string
+	hashedUnixSocket       bool
 }
 
 // generateTransportServerConfig generates a full configuration for a TransportServer.
@@ -105,7 +107,7 @@ func generateTransportServerConfig(p transportServerConfigParams) (*version2.Tra
 		Server: version2.StreamServer{
 			ServerName:               serverName,
 			TLSPassthrough:           isTLSPassthrough,
-			UnixSocket:               generateUnixSocket(p.transportServerEx),
+			UnixSocket:               generateUnixSocket(p.transportServerEx, p.hashedUnixSocket),
 			Port:                     p.listenerPort,
 			UDP:                      isUDP,
 			StatusZone:               statusZone,
@@ -135,11 +137,25 @@ func generateTransportServerConfig(p transportServerConfigParams) (*version2.Tra
 	return tsConfig, warnings
 }
 
-func generateUnixSocket(transportServerEx *TransportServerEx) string {
-	if transportServerEx.TransportServer.Spec.Listener.Name == conf_v1.TLSPassthroughListenerName {
-		return fmt.Sprintf("unix:/var/lib/nginx/passthrough-%s_%s.sock", transportServerEx.TransportServer.Namespace, transportServerEx.TransportServer.Name)
+// MaxUnixSocketPathLength is the usable length of sun_path on Linux (108 bytes including the NUL terminator).
+const MaxUnixSocketPathLength = 107
+
+// TLSPassthroughUnixSocketPath returns the unix socket file path for a TLS Passthrough TransportServer.
+// When hashed is true, the file name uses the sha256 hex of "<namespace>/<name>" so the path length is fixed (96 characters).
+func TLSPassthroughUnixSocketPath(namespace, name string, hashed bool) string {
+	if hashed {
+		return fmt.Sprintf("/var/lib/nginx/passthrough-%x.sock", sha256.Sum256([]byte(namespace+"/"+name)))
 	}
-	return ""
+	return fmt.Sprintf("/var/lib/nginx/passthrough-%s_%s.sock", namespace, name)
+}
+
+// generateUnixSocket returns the unix socket address for a TLS Passthrough TransportServer, or "" otherwise.
+func generateUnixSocket(transportServerEx *TransportServerEx, hashed bool) string {
+	ts := transportServerEx.TransportServer
+	if ts.Spec.Listener.Name != conf_v1.TLSPassthroughListenerName {
+		return ""
+	}
+	return "unix:" + TLSPassthroughUnixSocketPath(ts.Namespace, ts.Name, hashed)
 }
 
 func generateSSLConfig(ts *conf_v1.TransportServer, tls *conf_v1.TransportServerTLS, namespace string, secretRefs map[secrets.SecretRefKey]*secrets.SecretReference) (*version2.StreamSSL, Warnings) {
