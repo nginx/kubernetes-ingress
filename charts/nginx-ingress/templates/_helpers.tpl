@@ -421,7 +421,10 @@ Build the args for the service binary.
 - -enable-tls-passthrough={{ .Values.controller.enableTLSPassthrough }}
 {{- if .Values.controller.enableTLSPassthrough }}
 - -tls-passthrough-port={{ .Values.controller.tlsPassthroughPort }}
+{{- /* absent on `helm upgrade --reuse-values` from older releases; omit so the binary default (true) applies */}}
+{{- if hasKey .Values.controller "tlsPassthroughHashedSocketNames" }}
 - -tls-passthrough-hashed-socket-names={{ .Values.controller.tlsPassthroughHashedSocketNames }}
+{{- end }}
 {{- end }}
 - -enable-cert-manager={{ .Values.controller.enableCertManager }}
 - -enable-oidc={{ .Values.controller.enableOIDC }}
