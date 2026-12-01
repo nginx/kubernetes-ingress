@@ -418,7 +418,7 @@ func (p *policiesCfg) addJWTAuthConfig(
 			JwksURI:       *JwksURI,
 			Realm:         jwtAuth.Realm,
 			Token:         jwtAuth.Token,
-			KeyCache:      jwtAuth.KeyCache,
+			KeyCache:      generateTime(jwtAuth.KeyCache),
 			RefreshOnMiss: jwtAuth.RefreshOnMiss,
 		}
 		p.JWTAuth.JWKSEnabled = true
