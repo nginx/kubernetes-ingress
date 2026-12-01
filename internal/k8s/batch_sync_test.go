@@ -71,7 +71,7 @@ func newBatchTestLBC(tb testing.TB, mgr nginx.Manager) *LoadBalancerController {
 			false, false, false,
 			validation.NewVirtualServerValidator(),
 			validation.NewGlobalConfigurationValidator(map[int]bool{}),
-			validation.NewTransportServerValidator(false, false, false),
+			validation.NewTransportServerValidator(false, false, false, true),
 			false, false, false, false, false, false,
 		),
 		recorder:            record.NewFakeRecorder(100),
