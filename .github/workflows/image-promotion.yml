@@ -178,7 +178,7 @@ jobs:
       image-matrix-oss: ${{ needs.checks.outputs.image_matrix_oss }}
       image-matrix-plus: ${{ needs.checks.outputs.image_matrix_plus }}
       image-matrix-nap: ${{ needs.checks.outputs.image_matrix_nap }}
-      branch: ${{ github.ref }}
+      branch: ${{ github.sha }}
       tag: ${{ needs.checks.outputs.build_tag }}
       go-md5: ${{ needs.checks.outputs.go_code_md5 }}
       docker-md5: ${{ needs.checks.outputs.docker_md5 }}
