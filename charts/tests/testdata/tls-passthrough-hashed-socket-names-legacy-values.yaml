@@ -1,0 +1,5 @@
+# Simulates `helm upgrade --reuse-values` from a release that predates
+# controller.tlsPassthroughHashedSocketNames: null removes the key from the values.
+controller:
+  enableTLSPassthrough: true
+  tlsPassthroughHashedSocketNames: null

@@ -807,6 +807,14 @@
             443
           ]
         },
+        "tlsPassthroughHashedSocketNames": {
+          "type": "boolean",
+          "default": true,
+          "title": "The tlsPassthroughHashedSocketNames",
+          "examples": [
+            true
+          ]
+        },
         "enableCertManager": {
           "type": "boolean",
           "default": false,
@@ -1792,6 +1800,7 @@
           "enableOIDC": false,
           "enableTLSPassthrough": false,
           "tlsPassthroughPort": 443,
+          "tlsPassthroughHashedSocketNames": true,
           "enableCertManager": false,
           "enableExternalDNS": false,
           "globalConfiguration": {
@@ -2380,6 +2389,7 @@
         "enableOIDC": false,
         "enableTLSPassthrough": false,
         "tlsPassthroughPort": 443,
+        "tlsPassthroughHashedSocketNames": true,
         "enableCertManager": false,
         "enableExternalDNS": false,
         "globalConfiguration": {

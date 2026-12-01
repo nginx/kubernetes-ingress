@@ -833,6 +833,7 @@ func (cnf *Configurator) addOrUpdateTransportServer(transportServerEx *Transport
 		isResolverConfigured:   cnf.IsResolverConfigured(),
 		isDynamicReloadEnabled: cnf.staticCfgParams.DynamicSSLReload,
 		staticSSLPath:          cnf.staticCfgParams.StaticSSLPath,
+		hashedUnixSocket:       cnf.staticCfgParams.TLSPassthroughHashedSockets,
 	})
 
 	content, err := cnf.templateExecutorV2.ExecuteTransportServerTemplate(tsCfg)
@@ -856,7 +857,7 @@ func (cnf *Configurator) addOrUpdateTransportServer(transportServerEx *Transport
 		key := generateNamespaceNameKey(&transportServerEx.TransportServer.ObjectMeta)
 		cnf.tlsPassthroughPairs[key] = tlsPassthroughPair{
 			Host:       transportServerEx.TransportServer.Spec.Host,
-			UnixSocket: generateUnixSocket(transportServerEx),
+			UnixSocket: tsCfg.Server.UnixSocket,
 		}
 		ptChanged, err := cnf.updateTLSPassthroughHostsConfig()
 		if err != nil {

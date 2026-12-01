@@ -1,9 +1,11 @@
 package validation
 
 import (
+	"strings"
 	"testing"
 
 	conf_v1 "github.com/nginx/kubernetes-ingress/pkg/apis/configuration/v1"
+	meta_v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 )
@@ -60,6 +62,61 @@ func makeTransportServer() conf_v1.TransportServer {
 				Pass: "upstream1",
 			},
 		},
+	}
+}
+
+func TestValidateTransportServer_TLSPassthroughSocketPathLength(t *testing.T) {
+	t.Parallel()
+
+	// Legacy socket is "/var/lib/nginx/passthrough-" + ns + "_" + name + ".sock" (33 fixed characters),
+	// so namespace + name may be at most 74 characters to fit the 107 character limit.
+	maxNamespace := "ns-" + strings.Repeat("a", 60) // 63, the Kubernetes namespace maximum
+	maxName := strings.Repeat("b", 253)             // 253, the Kubernetes DNS subdomain name maximum
+
+	tests := []struct {
+		name      string
+		namespace string
+		tsName    string
+		hashed    bool
+		wantErr   bool
+	}{
+		{name: "hashing off: short namespace and name are accepted", namespace: "default", tsName: "tcp-server"},
+		{name: "hashing off: namespace and name of 74 characters are accepted", namespace: maxNamespace, tsName: strings.Repeat("b", 11)},
+		{name: "hashing off: namespace and name of 75 characters are rejected", namespace: maxNamespace, tsName: strings.Repeat("b", 12), wantErr: true},
+		{name: "hashing off: maximum length namespace and name are rejected", namespace: maxNamespace, tsName: maxName, wantErr: true},
+		{name: "hashing on: short namespace and name are accepted", namespace: "default", tsName: "tcp-server", hashed: true},
+		{name: "hashing on: maximum length namespace and name are accepted", namespace: maxNamespace, tsName: maxName, hashed: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ts := conf_v1.TransportServer{
+				ObjectMeta: meta_v1.ObjectMeta{Name: tc.tsName, Namespace: tc.namespace},
+				Spec: conf_v1.TransportServerSpec{
+					Listener:  conf_v1.TransportServerListener{Name: conf_v1.TLSPassthroughListenerName, Protocol: conf_v1.TLSPassthroughListenerProtocol},
+					Host:      "example.com",
+					Upstreams: []conf_v1.TransportServerUpstream{{Name: "upstream1", Service: "test-1", Port: 5501}},
+					Action:    &conf_v1.TransportServerAction{Pass: "upstream1"},
+				},
+			}
+			tsv := NewTransportServerValidator(true, false, false, tc.hashed)
+
+			err := tsv.ValidateTransportServer(&ts)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ValidateTransportServer() error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "tls-passthrough-hashed-socket-names") {
+				t.Errorf("error %q does not point at -tls-passthrough-hashed-socket-names", err)
+			}
+		})
+	}
+
+	// Long names are only a problem for the TLS Passthrough listener's unix socket.
+	ts := makeTransportServer()
+	ts.Namespace, ts.Name = maxNamespace, maxName
+	if err := NewTransportServerValidator(true, false, false, false).ValidateTransportServer(&ts); err != nil {
+		t.Errorf("ValidateTransportServer() returned error %v for a non TLS Passthrough TransportServer with long names", err)
 	}
 }
 

@@ -158,6 +158,7 @@ type StaticConfigParams struct {
 	StubStatusOverUnixSocketForOSS bool
 	TLSPassthrough                 bool
 	TLSPassthroughPort             int
+	TLSPassthroughHashedSockets    bool
 	EnableSnippets                 bool
 	NginxServiceMesh               bool
 	EnableInternalRoutes           bool

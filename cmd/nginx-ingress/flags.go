@@ -197,6 +197,10 @@ var (
 	enableInternalRoutes = flag.Bool("enable-internal-routes", false,
 		`Enable support for internal routes with NGINX Service Mesh. Requires -spire-agent-address and -nginx-plus. Is for use with NGINX Service Mesh only.`)
 
+	tlsPassthroughHashedSocketNames = flag.Bool("tls-passthrough-hashed-socket-names", true,
+		"Use a sha256 hash of the TransportServer namespace and name for TLS Passthrough unix socket file names. "+
+			"When disabled, the legacy <namespace>_<name> file names are used, and TLS Passthrough TransportServers are rejected when the socket path exceeds the OS limit of 107 characters (namespace and name combined longer than 74 characters).")
+
 	readyStatus = flag.Bool("ready-status", true, "Enables the readiness endpoint '/nginx-ready'. The endpoint returns a success code when NGINX has loaded all the config after the startup")
 
 	readyStatusPort = flag.Int("ready-status-port", 8081, "Set the port where the readiness endpoint is exposed. [1024 - 65535]")
@@ -380,6 +384,10 @@ func mustValidateFlags(ctx context.Context) {
 
 	if *enableTLSPassthrough && !*enableCustomResources {
 		nl.Fatal(l, "enable-tls-passthrough flag requires -enable-custom-resources")
+	}
+
+	if *enableTLSPassthrough && !*tlsPassthroughHashedSocketNames {
+		nl.Warn(l, "tls-passthrough-hashed-socket-names is disabled: TLS Passthrough TransportServers whose namespace and name combined exceed 74 characters exceed the unix socket path limit (107 characters) and will be rejected")
 	}
 
 	if *appProtect && !*nginxPlus {

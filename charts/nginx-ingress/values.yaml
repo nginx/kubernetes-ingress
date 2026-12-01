@@ -344,6 +344,10 @@ controller:
   ## Set the port for TLS Passthrough. Requires controller.enableCustomResources and controller.enableTLSPassthrough.
   tlsPassthroughPort: 443
 
+  ## Use a sha256 hash of the TransportServer namespace and name for TLS Passthrough unix socket file names. Requires controller.enableCustomResources and controller.enableTLSPassthrough.
+  ## When disabled, the legacy <namespace>_<name> file names are used, and TransportServers whose namespace and name combined exceed 74 characters are rejected.
+  tlsPassthroughHashedSocketNames: true
+
   ## Enable cert manager for Virtual Server resources. Requires controller.enableCustomResources.
   enableCertManager: false
 
