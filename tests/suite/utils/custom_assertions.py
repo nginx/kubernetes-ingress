@@ -2,8 +2,11 @@
 
 import time
 
+import grpc
 import pytest
 import requests
+from suite.grpc.helloworld_pb2 import HelloRequest
+from suite.grpc.helloworld_pb2_grpc import GreeterStub
 from suite.utils.custom_resources_utils import read_custom_resource
 from suite.utils.resources_utils import (
     get_events,
@@ -12,6 +15,17 @@ from suite.utils.resources_utils import (
     get_vs_nginx_template_conf,
     wait_before_test,
 )
+
+
+def assert_h2c_grpc_hello(endpoint, host) -> None:
+    """Call the Greeter service over unencrypted HTTP/2 (h2c) on the HTTP port and check the reply."""
+    options = (("grpc.default_authority", host),)
+    with grpc.insecure_channel(f"{endpoint.public_ip}:{endpoint.port}", options) as channel:
+        try:
+            response = GreeterStub(channel).SayHello(HelloRequest(name="h2c"), timeout=10)
+            assert "Hello h2c" in response.message
+        except grpc.RpcError as e:
+            pytest.fail(f"h2c gRPC call failed: {e.code()} {e.details()}")
 
 
 def assert_no_new_events(old_list, new_list):
@@ -210,11 +224,14 @@ def wait_and_assert_status_code(code, req_url, host=None, **kwargs) -> None:
 
     :param  code: status_code
     :param  req_url: request url
-    :param  host: optional host header
-    :param  kwargs: optional arguments passed to ``requests.get``
+    :param  host: optional host header (overrides any "host" in ``headers``)
+    :param  kwargs: optional arguments passed to ``requests.get``; a ``headers`` dict is
+        merged with the host header rather than replaced
     :return:
     """
-    headers = {} if host is None else {"host": host}
+    headers = dict(kwargs.pop("headers", None) or {})
+    if host is not None:
+        headers["host"] = host
     resp = None
     last_error = None
     # One initial request plus up to 31 retries (~31s of polling), matching the

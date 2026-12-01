@@ -55,14 +55,13 @@ jobs:
   variables:
     name: Set Variables
     if: github.repository == 'nginx/kubernetes-ingress'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     outputs:
       short_tag: ${{ steps.vars.outputs.short_tag }}
       chart_version: ${{ steps.vars.outputs.chart_version }}
       date: ${{ steps.vars.outputs.date }}
-      k8s_version: ${{ steps.vars.outputs.k8s_version }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,8 +84,6 @@ jobs:
           fi
           date=$(date "+%Y%m%d")
           echo "date=${date}" >> $GITHUB_OUTPUT
-          k8s_version=$(grep "^K8S_CLUSTER_VERSION" tests/Makefile | cut -d '?' -f 2 | tr -d ' =')
-          echo "k8s_version=${k8s_version}" >> $GITHUB_OUTPUT
           cat $GITHUB_OUTPUT
 
   release-oss:
@@ -127,9 +124,6 @@ jobs:
     with:
       gcr_release_registry: true
       nginx_registry: true
-      gcr_mktpl_registry: false
-      ecr_mktpl_registry: false
-      az_mktpl_registry: false
       source_registry: ${{ inputs.source_registry }}
       source_tag: ${{ inputs.nic_version }}
       target_tag: ${{ inputs.nic_version }}
@@ -160,7 +154,7 @@ jobs:
   certify-openshift-images:
     if: github.repository == 'nginx/kubernetes-ingress' && (! cancelled() && ! failure() && ! inputs.dry_run && ! contains(inputs.skip_step, 'certify-openshift-images'))
     name: Certify OpenShift UBI images
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       id-token: write
@@ -187,53 +181,33 @@ jobs:
           image: quay.io/nginx/nginx-ingress:${{ inputs.nic_version }}-ubi
           project_id: ${{ env.PYXIS_CERTIFICATION_PROJECT_ID }}
           pyxis_token: ${{ env.PYXIS_TOKEN }}
-          preflight_version: 1.21.1 # renovate: datasource=github-releases depName=preflight packageName=redhat-openshift-ecosystem/openshift-preflight
+          preflight_version: 1.22.0 # renovate: datasource=github-releases depName=preflight packageName=redhat-openshift-ecosystem/openshift-preflight
 
   operator:
     # operator_version has no sensible default, so skip rather than dispatch the
     # remote sync workflow with an empty version when running publish on its own.
     if: github.repository == 'nginx/kubernetes-ingress' && (! cancelled() && ! failure() && ! inputs.dry_run && inputs.operator_version != '' && ! contains(inputs.skip_step, 'operator') && !contains(inputs.skip_step, 'publish-helm-chart'))
     name: Trigger PR for Operator
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: [variables, publish-helm-chart]
     permissions:
       contents: read
       id-token: write
     steps:
-      - name: Get secrets from vault
-        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730 # main @ 2026-05-22
+      - name: Checkout github-app-token action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          client-id: ${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}
-          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
-          secret-names: "nginx-bot-nic-trigger-remote-workflow-app-client-id, nginx-bot-nic-trigger-remote-workflow-app-private-key"
-          env-names: "APP_CLIENT_ID, APP_PRIVATE_KEY_B64"
-
-      - name: Decode GitHub App private key
-        id: app_key
-        run: |
-          set +x
-          echo "::add-mask::$APP_PRIVATE_KEY_B64"
-          private_key=$(printf '%s' "$APP_PRIVATE_KEY_B64" | base64 -d)
-          while IFS= read -r line; do
-            if [[ -n "$line" ]]; then
-              echo "::add-mask::$line"
-            fi
-          done <<< "$private_key"
-          delimiter="GHEOF_$(openssl rand -hex 12)"
-          {
-            echo "private_key<<$delimiter"
-            echo "$private_key"
-            echo "$delimiter"
-          } >> "$GITHUB_OUTPUT"
+          sparse-checkout: .github/actions/github-app-token
+          persist-credentials: false
 
       - name: Generate GitHub App token
         id: app_token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.github/actions/github-app-token
         with:
-          client-id: ${{ env.APP_CLIENT_ID }}
-          private-key: ${{ steps.app_key.outputs.private_key }}
-          owner: ${{ github.repository_owner }}
+          azure-client-id: ${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
+          app: nginx-bot-nic-trigger-remote-workflow-app
           repositories: nginx-ingress-helm-operator
 
       - name: Trigger Operator sync
@@ -249,7 +223,6 @@ jobs:
               inputs: {
                 chart_version: '${{ needs.variables.outputs.chart_version }}',
                 operator_version: '${{ inputs.operator_version }}',
-                k8s_version: '${{ needs.variables.outputs.k8s_version }}',
                 dry_run: '${{ inputs.dry_run }}'
               },
             })
@@ -261,7 +234,7 @@ jobs:
   # because its own `if` excludes dry_run and honours skip_step.
   release-gate:
     name: All prerequisites met
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: [release-oss, release-plus-gcr-nginx, publish-helm-chart]
     if: >-
       github.repository == 'nginx/kubernetes-ingress' && (
@@ -275,7 +248,7 @@ jobs:
 
   tag:
     name: Create Tag on release branch in NIC repo
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: [release-gate]
     # !cancelled() makes this job run even when a dependency failed, so the
     # dependency result has to be asserted explicitly or a tag would be pushed
@@ -304,11 +277,11 @@ jobs:
           if ! git rev-parse --verify "refs/tags/${tag}"; then
             echo "Adding tag ${tag}."
             git tag -a "${tag}" -m "Version ${tag#v*}"
-            echo "Pushing to tag ${tag} to branch ${branch}"
             if ! ${{ inputs.dry_run }}; then
+              echo "Pushing tag ${tag} on branch ${branch}"
               git push origin "${tag}"
             else
-              echo "DRY RUN not making any changes"
+              echo "[DRY RUN] Would push tag ${tag} on branch ${branch}; running git push --dry-run, nothing is pushed"
               git push --dry-run origin "${tag}"
             fi
           else
@@ -320,7 +293,7 @@ jobs:
   release-assets:
     if: github.repository == 'nginx/kubernetes-ingress' && (! cancelled() && ! failure())
     name: Upload binaries GitHub Release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: [variables, tag]
     permissions:
       id-token: write
@@ -395,7 +368,7 @@ jobs:
       needs.release-assets.result == 'success'
       )
     name: Publish release to GitHub
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     needs: [tag, release-assets]
     permissions:
       contents: write # to modify the release
@@ -467,3 +440,30 @@ jobs:
         env:
           RELEASE_ID: ${{ steps.release-id.outputs.release_id }}
         if: ${{ ! inputs.dry_run }}
+
+  # github-release publishes with GITHUB_TOKEN, and GitHub does not start workflows from
+  # events made with that token, so a `release: published` trigger would never fire.
+  # workflow_dispatch is the exception. The NKP run is separate, so a failure there does not
+  # fail the release, and it can be re-run on its own.
+  nkp-catalog:
+    # Without !cancelled(), every job in `needs` must have succeeded, so this only runs once
+    # github-release has published the release.
+    if: github.repository == 'nginx/kubernetes-ingress' && (! inputs.dry_run && ! contains(inputs.skip_step, 'nkp-catalog'))
+    name: Trigger NKP Catalog PR
+    runs-on: ubuntu-26.04
+    needs: [variables, github-release]
+    permissions:
+      contents: read
+      actions: write # to dispatch nkp-catalog-pr.yml
+    steps:
+      - name: Dispatch NKP Catalog PR workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIC_VERSION: ${{ inputs.nic_version }}
+          CHART_VERSION: ${{ needs.variables.outputs.chart_version }}
+        run: |
+          gh workflow run nkp-catalog-pr.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
+            -f nic_version="${NIC_VERSION}" -f chart_version="${CHART_VERSION}"
+          runs="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/nkp-catalog-pr.yml"
+          echo "Dispatched NKP Catalog PR for NIC ${NIC_VERSION}, chart ${CHART_VERSION}: ${runs}"
+          echo "### NKP Catalog PR dispatched for NIC ${NIC_VERSION}: ${runs}" >> "$GITHUB_STEP_SUMMARY"

@@ -148,6 +148,8 @@ type specialSecretUpdate struct {
 type controllerMetadata struct {
 	namespace string
 	pod       *api_v1.Pod
+	zone      string
+	nodeName  string
 }
 
 // LoadBalancerController watches Kubernetes API and
@@ -237,6 +239,7 @@ type LoadBalancerController struct {
 	metadata                      controllerMetadata
 	areCustomResourcesEnabled     bool
 	enableOIDC                    bool
+	topologyAwareRouting          bool
 	metricsCollector              collectors.ControllerCollector
 	globalConfigurationValidator  *validation.GlobalConfigurationValidator
 	transportServerValidator      *validation.TransportServerValidator
@@ -254,6 +257,8 @@ type LoadBalancerController struct {
 	batchSyncEnabled              bool
 	updateAllConfigsOnBatch       bool
 	enableBatchReload             bool
+	batchStart                    time.Time
+	batchReloadWindow             time.Duration
 	isIPV6Disabled                bool
 	namespaceWatcherController    cache.Controller
 	telemetryCollector            *telemetry.Collector
@@ -339,6 +344,7 @@ type NewLoadBalancerControllerInput struct {
 	AllowEmptyIngressHost        bool
 	CertManagerEnabled           bool
 	ExternalDNSEnabled           bool
+	ExternalDNSGroupVersion      string
 	IsIPV6Disabled               bool
 	IsDirectiveAutoadjustEnabled bool
 	WatchNamespaceLabel          string
@@ -349,6 +355,14 @@ type NewLoadBalancerControllerInput struct {
 	DynamicWeightChangesReload   bool
 	InstallationFlags            []string
 	ShuttingDown                 bool
+	// BatchReloadWindow bounds how long batch mode can defer a pending reload
+	// under sustained EndpointSlice churn (see the batch-end block in sync()).
+	// Zero disables the bound entirely, restoring the unbounded drain-to-zero
+	// behavior (see https://github.com/nginx/kubernetes-ingress/issues/10397).
+	BatchReloadWindow    time.Duration
+	Zone                 string
+	NodeName             string
+	TopologyAwareRouting bool
 }
 
 // NewLoadBalancerController creates a controller
@@ -381,9 +395,10 @@ func NewLoadBalancerController(input NewLoadBalancerControllerInput) *LoadBalanc
 		resync:                       input.ResyncPeriod,
 		namespaceList:                input.Namespace,
 		secretNamespaceList:          input.SecretNamespace,
-		metadata:                     controllerMetadata{namespace: input.ControllerNamespace, pod: input.Pod},
+		metadata:                     controllerMetadata{namespace: input.ControllerNamespace, pod: input.Pod, zone: input.Zone, nodeName: input.NodeName},
 		areCustomResourcesEnabled:    input.AreCustomResourcesEnabled,
 		enableOIDC:                   input.EnableOIDC,
+		topologyAwareRouting:         input.TopologyAwareRouting,
 		metricsCollector:             input.MetricsCollector,
 		globalConfigurationValidator: input.GlobalConfigurationValidator,
 		transportServerValidator:     input.TransportServerValidator,
@@ -399,6 +414,7 @@ func NewLoadBalancerController(input NewLoadBalancerControllerInput) *LoadBalanc
 		wafBundlePath:                input.WAFBundlePath,
 		plmEnabled:                   input.PLMStorageSpec.Endpoint != "",
 		plmStorageSecrets:            plmStorageSecretKeys(input.PLMStorageSpec),
+		batchReloadWindow:            input.BatchReloadWindow,
 	}
 
 	if input.AppProtectEnabled && input.WAFBundlePath != "" {
@@ -458,7 +474,7 @@ func NewLoadBalancerController(input NewLoadBalancerControllerInput) *LoadBalanc
 
 	if input.ExternalDNSEnabled {
 		var edErr error
-		lbc.externalDNSController, edErr = ed_controller.NewController(ed_controller.BuildOpts(input.LoggerContext, lbc.namespaceList, lbc.recorder, lbc.confClient, input.ResyncPeriod, isDynamicNs))
+		lbc.externalDNSController, edErr = ed_controller.NewController(ed_controller.BuildOpts(input.LoggerContext, lbc.namespaceList, lbc.recorder, lbc.confClient, input.ResyncPeriod, isDynamicNs, input.ExternalDNSGroupVersion))
 		if edErr != nil {
 			nl.Fatalf(lbc.Logger, "Failed to create external-dns controller: %v", edErr)
 		}
@@ -626,13 +642,13 @@ type namespacedInformer struct {
 	namespace                    string
 	sharedInformerFactory        informers.SharedInformerFactory
 	confSharedInformerFactory    k8s_nginx_informers.SharedInformerFactory
-	secretInformerFactory        informers.SharedInformerFactory
+	secretInformerFactories      []informers.SharedInformerFactory
 	dynInformerFactory           dynamicinformer.DynamicSharedInformerFactory
 	ingressLister                storeToIngressLister
 	svcLister                    cache.Store
 	endpointSliceLister          storeToEndpointSliceLister
 	podLister                    indexerToPodLister
-	secretLister                 cache.Store
+	secretLister                 secretLister
 	virtualServerLister          cache.Store
 	virtualServerRouteLister     cache.Store
 	appProtectPolicyLister       cache.Store
@@ -683,16 +699,18 @@ func (lbc *LoadBalancerController) newNamespacedInformer(ns string) (*namespaced
 		}
 	}
 
-	// Check if secrets informer should be created for this namespace
-	for _, v := range lbc.secretNamespaceList {
-		if v == "" || v == ns {
-			nsi.isSecretsEnabledNamespace = true
-			nsi.secretInformerFactory = informers.NewSharedInformerFactoryWithOptions(lbc.client, lbc.resync, informers.WithNamespace(ns), informers.WithTweakListOptions(secretsTweakListOptionsFunc))
-			if err := nsi.addSecretHandler(createSecretHandlers(lbc)); err != nil {
-				return nil, fmt.Errorf("failed to add secret handler for namespace %s: %w", ns, err)
-			}
-			break
+	var secretStores storesToSecretLister
+	for _, secretNs := range lbc.secretNamespacesFor(ns) {
+		factory := informers.NewSharedInformerFactoryWithOptions(lbc.client, lbc.resync, informers.WithNamespace(secretNs), informers.WithTweakListOptions(secretsTweakListOptionsFunc))
+		store, err := nsi.addSecretHandler(factory, createSecretHandlers(lbc))
+		if err != nil {
+			return nil, fmt.Errorf("failed to add secret handler for namespace %s: %w", secretNs, err)
 		}
+		secretStores = append(secretStores, store)
+	}
+	if len(secretStores) > 0 {
+		nsi.isSecretsEnabledNamespace = true
+		nsi.secretLister = secretStores
 	}
 
 	if err := lbc.addCustomResourceHandlers(nsi, ns); err != nil {
@@ -705,6 +723,19 @@ func (lbc *LoadBalancerController) newNamespacedInformer(ns string) (*namespaced
 
 	lbc.namespacedInformers.Set(ns, nsi)
 	return nsi, nil
+}
+
+// secretNamespacesFor returns the namespaces whose Secrets the informer group for
+// ns watches
+func (lbc *LoadBalancerController) secretNamespacesFor(ns string) []string {
+	switch {
+	case slices.Contains(lbc.secretNamespaceList, ""), slices.Contains(lbc.secretNamespaceList, ns):
+		return []string{ns}
+	case ns == "":
+		return slices.Compact(slices.Sorted(slices.Values(lbc.secretNamespaceList)))
+	default:
+		return nil
+	}
 }
 
 // addCustomResourceHandlers sets up informers and event handlers for custom resources (VirtualServer,
@@ -773,16 +804,17 @@ func (lbc *LoadBalancerController) AddSyncQueue(item interface{}) {
 	lbc.syncQueue.Enqueue(item)
 }
 
-// addSecretHandler adds the handler for secrets to the controller
-func (nsi *namespacedInformer) addSecretHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.secretInformerFactory.Core().V1().Secrets().Informer()
+// addSecretHandler adds the handler for the Secrets that factory watches and
+// returns the store that caches them.
+func (nsi *namespacedInformer) addSecretHandler(factory informers.SharedInformerFactory, handlers cache.ResourceEventHandlerFuncs) (cache.Store, error) {
+	informer := factory.Core().V1().Secrets().Informer()
 	if _, err := informer.AddEventHandler(handlers); err != nil {
-		return fmt.Errorf("failed to add Secret event handler: %w", err)
+		return nil, fmt.Errorf("failed to add Secret event handler: %w", err)
 	}
-	nsi.secretLister = informer.GetStore()
+	nsi.secretInformerFactories = append(nsi.secretInformerFactories, factory)
 
 	nsi.cacheSyncs = append(nsi.cacheSyncs, informer.HasSynced)
-	return nil
+	return informer.GetStore(), nil
 }
 
 // addIngressHandler adds the handler for ingresses to the controller
@@ -931,8 +963,8 @@ func (lbc *LoadBalancerController) runContext() context.Context {
 func (nsi *namespacedInformer) start() {
 	go nsi.sharedInformerFactory.Start(nsi.stopCh)
 
-	if nsi.isSecretsEnabledNamespace {
-		go nsi.secretInformerFactory.Start(nsi.stopCh)
+	for _, factory := range nsi.secretInformerFactories {
+		go factory.Start(nsi.stopCh)
 	}
 
 	if nsi.areCustomResourcesEnabled {
@@ -959,10 +991,15 @@ func (lbc *LoadBalancerController) getNamespacedInformer(ns string) *namespacedI
 }
 
 // finds the number of currently active endpoints for the service pointing at the ingresscontroller and updates all configs that depend on that number
-func (lbc *LoadBalancerController) updateNumberOfIngressControllerReplicas(controllerEndpointSlice discovery_v1.EndpointSlice) bool {
+//
+// This is reached from an endpointslice task via syncEndpointSlices's early-return branch
+// for the controller's own Service — i.e. it can run inside an endpointslice-only batch,
+// where sync() no longer forces a batch-end reload (see Configurator.deferReload's
+// invariant doc). The AddOrUpdate* calls below must keep marking the batch dirty on
+// their own error paths for that reason.
+func (lbc *LoadBalancerController) updateNumberOfIngressControllerReplicas(controllerEndpointSlice discovery_v1.EndpointSlice) {
 	previous := lbc.configurator.GetIngressControllerReplicas()
 	current := countReadyEndpoints(controllerEndpointSlice)
-	found := false
 
 	if current != previous {
 		// number of active endpoints changed. Update configuration of all ingresses that depend on it
@@ -972,48 +1009,63 @@ func (lbc *LoadBalancerController) updateNumberOfIngressControllerReplicas(contr
 		resources := lbc.configuration.FindIngressesWithRatelimitScaling(controllerEndpointSlice.Namespace)
 		resourceExes := lbc.createExtendedResources(resources)
 		for _, ingress := range resourceExes.IngressExes {
-			found = true
 			_, err := lbc.configurator.AddOrUpdateIngress(ingress)
 			if err != nil {
 				nl.Errorf(lbc.Logger.With(logNamespaceKey, ingress.Ingress.Namespace, logKindKey, ingressKind, logNameKey, ingress.Ingress.Name), "Error updating ratelimit for Ingress %s/%s: %s", ingress.Ingress.Namespace, ingress.Ingress.Name, err)
 			}
 		}
 		for _, ingress := range resourceExes.MergeableIngresses {
-			found = true
 			_, err := lbc.configurator.AddOrUpdateMergeableIngress(ingress)
 			if err != nil {
 				nl.Errorf(lbc.Logger.With(logNamespaceKey, ingress.Master.Ingress.Namespace, logKindKey, ingressKind, logNameKey, ingress.Master.Ingress.Name), "Error updating ratelimit for Ingress %s/%s: %s", ingress.Master.Ingress.Namespace, ingress.Master.Ingress.Name, err)
 			}
 		}
 
-		// handle virtualservers
+		// handle resources that reference a scaled Policy
 		if lbc.areCustomResourcesEnabled {
-			resources = lbc.findVirtualServersUsingRatelimitScaling()
-			resourceExes = lbc.createExtendedResources(resources)
-			for _, vserver := range resourceExes.VirtualServerExes {
-				found = true
-				l := lbc.Logger.With(logNamespaceKey, vserver.VirtualServer.Namespace, logKindKey, virtualServerKind, logNameKey, vserver.VirtualServer.Name)
-				_, err := lbc.configurator.AddOrUpdateVirtualServer(vserver)
-				if err != nil {
-					nl.Errorf(l, "Error updating ratelimit for VirtualServer %s/%s: %s", vserver.VirtualServer.Namespace, vserver.VirtualServer.Name, err)
+			// Skip Ingresses the loops above already regenerated, so each resource reloads once.
+			regenerated := make(map[string]bool, len(resources))
+			for _, r := range resources {
+				regenerated[r.GetKeyWithKind()] = true
+			}
+			// Call the configurator directly, as reload_invariant_test.go requires.
+			for _, r := range lbc.findResourcesUsingPolicyScaling() {
+				if regenerated[r.GetKeyWithKind()] {
+					continue
+				}
+				switch impl := r.(type) {
+				case *VirtualServerConfiguration:
+					vsEx := lbc.createVirtualServerEx(impl.VirtualServer, impl.VirtualServerRoutes, impl.VirtualServerRouteSelectors)
+					warnings, err := lbc.configurator.AddOrUpdateVirtualServer(vsEx)
+					lbc.updateVirtualServerStatusAndEvents(impl, warnings, err)
+				case *IngressConfiguration:
+					if impl.IsMaster {
+						mergeableIng := lbc.createMergeableIngresses(impl)
+						warnings, err := lbc.configurator.AddOrUpdateMergeableIngress(mergeableIng)
+						lbc.updateMergeableIngressStatusAndEvents(mergeIngressPolicyWarnings(impl, mergeableIng.Master, mergeableIng.Minions), warnings, err)
+					} else {
+						ingEx := lbc.createIngressEx(impl.Ingress, impl.ValidHosts, nil)
+						warnings, err := lbc.configurator.AddOrUpdateIngress(ingEx)
+						lbc.updateRegularIngressStatusAndEvents(mergeIngressPolicyWarnings(impl, ingEx, nil), warnings, err)
+					}
 				}
 			}
 		}
 
 	}
-	return found
 }
 
-func (lbc *LoadBalancerController) findVirtualServersUsingRatelimitScaling() []Resource {
+func (lbc *LoadBalancerController) findResourcesUsingPolicyScaling() []Resource {
 	policies := lbc.getAllPolicies()
 	resources := make([]Resource, 0, len(policies))
 	for _, policy := range policies {
-		if policy.Spec.RateLimit != nil && policy.Spec.RateLimit.Scale {
+		rl, cl := policy.Spec.RateLimit, policy.Spec.ConnectionLimit
+		if (rl != nil && rl.Scale) || (cl != nil && cl.Scale) {
 			newresources := lbc.configuration.FindResourcesForPolicy(policy.Namespace, policy.Name)
 			resources = append(resources, newresources...)
 		}
 	}
-	return resources
+	return removeDuplicateResources(resources)
 }
 
 func (lbc *LoadBalancerController) virtualServerRequiresEndpointsUpdate(vsEx *configs.VirtualServerEx, svcNamespace, serviceName string) bool {
@@ -1287,6 +1339,7 @@ func (lbc *LoadBalancerController) sync(task task) {
 	if lbc.isNginxReady && lbc.syncQueue.Len() > 1 && !lbc.batchSyncEnabled {
 		lbc.configurator.DisableReloads()
 		lbc.batchSyncEnabled = true
+		lbc.batchStart = time.Now()
 
 		nl.Debugf(lbc.Logger, "Batch processing %v items", lbc.syncQueue.Len())
 	}
@@ -1306,11 +1359,21 @@ func (lbc *LoadBalancerController) sync(task task) {
 		}
 		lbc.syncConfigMap(task)
 	case endpointslice:
-		resourcesFound := lbc.syncEndpointSlices(task)
-		if lbc.batchSyncEnabled && resourcesFound {
-			nl.Debugf(lbc.Logger, "Endpointslice %v is referenced - enabling batch reload", task.Key)
-			lbc.enableBatchReload = true
-		}
+		// Batch-end reload is no longer forced here for endpointslice tasks.
+		// On NGINX Plus, UpdateEndpoints*/updatePlusEndpoints* apply the
+		// change via the Plus API during the batch (see
+		// Configurator.isPlusAPIEnabled) and only fall back to Reload() on
+		// API failure. On OSS, those same functions always call Reload().
+		// Either way, Configurator marks the batch dirty itself whenever that
+		// matters: Reload() sets reloadDeferred when it no-ops, and the
+		// UpdateEndpoints* functions also call it directly if they abort
+		// after an earlier resource in the same call already wrote its
+		// config (see Configurator.deferReload). ReloadForBatchUpdates
+		// honors reloadDeferred at batch end — so this path no longer needs
+		// to infer "was a reload needed" from the task Kind or from
+		// syncEndpointSlices's return value. See
+		// https://github.com/nginx/kubernetes-ingress/issues/7778.
+		lbc.syncEndpointSlices(task)
 	case secret:
 		lbc.syncSecret(task)
 	case service:
@@ -1438,8 +1501,28 @@ func (lbc *LoadBalancerController) sync(task task) {
 		lbc.refreshStaleVSRReferences()
 	}
 
-	if lbc.batchSyncEnabled && lbc.syncQueue.Len() == 0 {
-		lbc.batchSyncEnabled = false
+	// The batch also flushes once batchReloadWindow has elapsed since it
+	// started, even if the queue hasn't drained. Without this, sustained
+	// EndpointSlice churn (e.g. a rolling deployment) can keep
+	// syncQueue.Len() > 0 indefinitely, deferring a real config change's
+	// reload for as long as the churn lasts
+	// (https://github.com/nginx/kubernetes-ingress/issues/10397).
+	// A zero batchReloadWindow (-batch-reload-window=0) disables the bound
+	// entirely, restoring the unbounded drain-to-zero behavior and
+	// reintroducing the #10397 staleness risk under sustained churn.
+	//
+	// A window-triggered flush (queueDrained is false) deliberately does not
+	// leave batch mode: it re-enables reloads just long enough to run the
+	// pending reload, then immediately re-disables them and resets
+	// batchStart, so the batch keeps coalescing further churn instead of
+	// ending. Ending the batch here instead would mean the next sync has to
+	// clear the batch-entry threshold (syncQueue.Len() > 1) from scratch —
+	// which a sustained low-backlog churn pattern (e.g. steady single-digit
+	// EndpointSlice events) may never do, collapsing back into a reload per
+	// event. Only a genuine drain (queueDrained true) exits batch mode.
+	queueDrained := lbc.syncQueue.Len() == 0
+	batchWindowElapsed := lbc.batchReloadWindow > 0 && time.Since(lbc.batchStart) >= lbc.batchReloadWindow
+	if lbc.batchSyncEnabled && (queueDrained || batchWindowElapsed) {
 		lbc.configurator.EnableReloads()
 		if lbc.updateAllConfigsOnBatch {
 			lbc.updateAllConfigs()
@@ -1451,16 +1534,32 @@ func (lbc *LoadBalancerController) sync(task task) {
 
 		lbc.enableBatchReload = false
 		lbc.updateAllConfigsOnBatch = false
-		nl.Debug(lbc.Logger, "Batch sync completed - disabling batch reload")
+
+		if queueDrained {
+			lbc.batchSyncEnabled = false
+			nl.Debug(lbc.Logger, "Batch sync completed - disabling batch reload")
+		} else {
+			lbc.configurator.DisableReloads()
+			lbc.batchStart = time.Now()
+			nl.Debug(lbc.Logger, "Batch reload window elapsed - flushed pending reload, continuing batch")
+		}
 	}
 }
 
 // removeNamespacedInformer unregisters key, then stops the group Remove
 // returned. Remove waits for in-flight readers, so nothing is still reading it.
+//
+// Also purges key's Policy snapshots from Configuration.policies via
+// DeletePoliciesForNamespace — the one point both namespace-teardown paths
+// (unwatchNamespace's cleanup-then-remove, and syncNamespace's
+// deleted-namespace branch, which calls this directly with no other cleanup)
+// funnel through. See DeletePoliciesForNamespace for why iterating the
+// Policy lister instead misses Policies whose delete task is still queued.
 func (lbc *LoadBalancerController) removeNamespacedInformer(key string) {
 	if nsi := lbc.namespacedInformers.Remove(key); nsi != nil {
 		nsi.stop()
 	}
+	lbc.configuration.DeletePoliciesForNamespace(key)
 }
 
 // unwatchNamespace tears down a namespace that lost its watched label: cleanup
@@ -1535,6 +1634,13 @@ func (lbc *LoadBalancerController) cleanupUnwatchedNamespacedResources(nsi *name
 			key := getResourceKey(&vsr.ObjectMeta)
 			lbc.configuration.DeleteVirtualServerRoute(key)
 		}
+
+		// Policy snapshots are purged separately by removeNamespacedInformer
+		// (via DeletePoliciesForNamespace), not here: iterating nsi.policyLister
+		// misses a Policy whose delete task is still queued when the namespace
+		// is unwatched, since the lister has already evicted it but
+		// Configuration.policies has not yet been told. See
+		// DeletePoliciesForNamespace for the full reasoning.
 	}
 	if nsi.appProtectEnabled {
 		lbc.cleanupUnwatchedAppWafResources(nsi)
@@ -1542,6 +1648,16 @@ func (lbc *LoadBalancerController) cleanupUnwatchedNamespacedResources(nsi *name
 	if nsi.appProtectDosEnabled {
 		lbc.cleanupUnwatchedAppDosResources(nsi)
 	}
+	if nsi.isSecretsEnabledNamespace {
+		lbc.cleanupUnwatchedSecrets(nsi)
+	}
+	nl.Debugf(l, "Finished cleaning up configuration for unwatched resources in namespace: %v", nsi.namespace)
+}
+
+// cleanupUnwatchedSecrets removes the Secrets of a namespace that is no longer
+// watched. Only call it for an informer group that watches Secrets: a namespace
+// left out of -watch-secret-namespace has no Secret lister.
+func (lbc *LoadBalancerController) cleanupUnwatchedSecrets(nsi *namespacedInformer) {
 	for _, obj := range nsi.secretLister.List() {
 		sec := obj.(*api_v1.Secret)
 		key := getResourceKey(&sec.ObjectMeta)
@@ -1558,7 +1674,6 @@ func (lbc *LoadBalancerController) cleanupUnwatchedNamespacedResources(nsi *name
 			nl.Warnf(sl, "A special TLS Secret %v was removed. Retaining the Secret.", key)
 		}
 	}
-	nl.Debugf(l, "Finished cleaning up configuration for unwatched resources in namespace: %v", nsi.namespace)
 }
 
 func (lbc *LoadBalancerController) syncVirtualServer(task task) {
@@ -2130,8 +2245,7 @@ func (lbc *LoadBalancerController) updateMergeableIngressStatusAndEvents(ingConf
 		if operationErr != nil {
 			minionEventType = api_v1.EventTypeWarning
 			minionEventTitle = nl.EventReasonAddedOrUpdatedWithError
-			minionEventWarningMessage = fmt.Sprintf("%s%s; but was not applied: %v", minionEventWarningMessage, minionEventWarningSuffix, operationErr)
-			minionEventWarningSuffix = "; "
+			minionEventWarningMessage = fmt.Sprintf("%s%sbut was not applied: %v", minionEventWarningMessage, minionEventWarningSuffix, operationErr)
 		}
 
 		minionEventWarningPrefixed := ""
@@ -2178,16 +2292,16 @@ func (lbc *LoadBalancerController) updateRegularIngressStatusAndEvents(ingConfig
 	if messages, ok := warnings[ingConfig.Ingress]; ok {
 		eventType = api_v1.EventTypeWarning
 		eventTitle = nl.EventReasonAddedOrUpdatedWithWarning
-		eventWarningMessage = fmt.Sprintf("%s; with warning(s): %v", eventWarningMessage, formatWarningMessages(messages))
+		eventWarningMessage = appendEventDetail(eventWarningMessage, fmt.Sprintf("with warning(s): %v", formatWarningMessages(messages)))
 	}
 
 	if operationErr != nil {
 		eventType = api_v1.EventTypeWarning
 		eventTitle = nl.EventReasonAddedOrUpdatedWithError
-		eventWarningMessage = fmt.Sprintf("%s; but was not applied: %v", eventWarningMessage, operationErr)
+		eventWarningMessage = appendEventDetail(eventWarningMessage, fmt.Sprintf("but was not applied: %v", operationErr))
 	}
 
-	msg := fmt.Sprintf("Configuration for %v was added or updated %s", getResourceKey(&ingConfig.Ingress.ObjectMeta), eventWarningMessage)
+	msg := strings.TrimSpace(fmt.Sprintf("Configuration for %v was added or updated %s", getResourceKey(&ingConfig.Ingress.ObjectMeta), eventWarningMessage))
 	lbc.recorder.Event(ingConfig.Ingress, eventType, eventTitle, msg)
 
 	if lbc.reportStatusEnabled() {
@@ -2233,18 +2347,18 @@ func (lbc *LoadBalancerController) updateVirtualServerOwnStatusAndEvents(vsConfi
 	if messages, ok := warnings[vsConfig.VirtualServer]; ok {
 		eventType = api_v1.EventTypeWarning
 		eventTitle = nl.EventReasonAddedOrUpdatedWithWarning
-		eventWarningMessage = fmt.Sprintf("%s; with warning(s): %v", eventWarningMessage, formatWarningMessages(messages))
+		eventWarningMessage = appendEventDetail(eventWarningMessage, fmt.Sprintf("with warning(s): %v", formatWarningMessages(messages)))
 		state = conf_v1.StateWarning
 	}
 
 	if operationErr != nil {
 		eventType = api_v1.EventTypeWarning
 		eventTitle = nl.EventReasonAddedOrUpdatedWithError
-		eventWarningMessage = fmt.Sprintf("%s; but was not applied: %v", eventWarningMessage, operationErr)
+		eventWarningMessage = appendEventDetail(eventWarningMessage, fmt.Sprintf("but was not applied: %v", operationErr))
 		state = conf_v1.StateInvalid
 	}
 
-	msg := fmt.Sprintf("Configuration for %v was added or updated %s", getResourceKey(&vsConfig.VirtualServer.ObjectMeta), eventWarningMessage)
+	msg := strings.TrimSpace(fmt.Sprintf("Configuration for %v was added or updated %s", getResourceKey(&vsConfig.VirtualServer.ObjectMeta), eventWarningMessage))
 	if statusOnly {
 		msg = strings.TrimSpace(fmt.Sprintf("Configuration for %v is unchanged, status updated %s", getResourceKey(&vsConfig.VirtualServer.ObjectMeta), eventWarningMessage))
 	}
@@ -2286,7 +2400,11 @@ func (lbc *LoadBalancerController) updateAttachedVirtualServerRoutesStatusAndEve
 		if operationErr != nil {
 			vsrEventType = api_v1.EventTypeWarning
 			vsrEventTitle = nl.EventReasonAddedOrUpdatedWithError
-			vsrEventWarningMessage = fmt.Sprintf(" %s; but was not applied:%v", vsrEventWarningMessage, operationErr)
+			sep := " "
+			if vsrEventWarningMessage != "" {
+				sep = "; "
+			}
+			vsrEventWarningMessage = fmt.Sprintf("%s%sbut was not applied: %v", vsrEventWarningMessage, sep, operationErr)
 			vsrState = conf_v1.StateInvalid
 		}
 
@@ -4257,6 +4375,7 @@ func (lbc *LoadBalancerController) policyValidationConfig() validation.PolicyVal
 		IsPlus:           lbc.isNginxPlus,
 		EnableOIDC:       lbc.enableOIDC,
 		EnableAppProtect: lbc.appProtectEnabled,
+		PageSize:         os.Getpagesize(),
 	}
 	if lbc.configuration != nil {
 		cfg.EnableSnippets = lbc.configuration.snippetsEnabled
@@ -4264,6 +4383,15 @@ func (lbc *LoadBalancerController) policyValidationConfig() validation.PolicyVal
 	return cfg
 }
 
+// getAllPolicies reads nsi.policyLister directly (the informer cache), not the
+// task-ordered Configuration.policies store that getPolicies below uses. That's
+// deliberate: this feeds discovery only — "which resources might need
+// re-rendering" (findVirtualServersUsingRatelimitScaling, the WAF/AppProtect
+// cross-references in appprotect_waf.go) — never a config input. Over-inclusion
+// here just triggers an idempotent re-render; under-inclusion would miss a
+// needed update. getPolicies, which supplies the actual policy data a
+// VirtualServer/Ingress config is generated from, must stay task-ordered — see
+// the Configuration.policies field doc.
 func (lbc *LoadBalancerController) getAllPolicies() []*conf_v1.Policy {
 	var policies []*conf_v1.Policy
 
@@ -4286,6 +4414,14 @@ func (lbc *LoadBalancerController) getAllPolicies() []*conf_v1.Policy {
 	return policies
 }
 
+// getPolicies resolves Policy references into Policy objects for config
+// generation (VirtualServer/VirtualServerRoute/Ingress policy attachment).
+// It reads Configuration.policies — a task-ordered snapshot written by
+// syncPolicy — rather than the policy informer cache directly, so that a
+// resource resync triggered by an unrelated task (e.g. an EndpointSlice
+// event) can never observe a Policy change before its own syncPolicy task
+// has processed it. See the Configuration.policies field doc for why that
+// matters on NGINX Plus.
 func (lbc *LoadBalancerController) getPolicies(policies []conf_v1.PolicyReference, ownerNamespace string) ([]*conf_v1.Policy, []error) {
 	var result []*conf_v1.Policy
 	var errors []error
@@ -4298,35 +4434,17 @@ func (lbc *LoadBalancerController) getPolicies(policies []conf_v1.PolicyReferenc
 
 		policyKey := fmt.Sprintf("%s/%s", polNamespace, p.Name)
 
-		var policyObj interface{}
-		var exists bool
-		var err error
-
+		// getNamespacedInformer still gates on the namespace being watched —
+		// a distinct error from the policy simply not existing yet.
 		nsi := lbc.getNamespacedInformer(polNamespace)
 		if nsi == nil {
 			errors = append(errors, fmt.Errorf("failed to get namespace %s", polNamespace))
 			continue
 		}
 
-		policyObj, exists, err = nsi.policyLister.GetByKey(policyKey)
-		if err != nil {
-			errors = append(errors, fmt.Errorf("failed to get policy %s: %w", policyKey, err))
-			continue
-		}
-
-		if !exists {
-			errors = append(errors, fmt.Errorf("policy %s doesn't exist", policyKey))
-			continue
-		}
-
-		policy, ok := policyObj.(*conf_v1.Policy)
-		if !ok {
-			errors = append(errors, fmt.Errorf("policy %s has unexpected type %T", policyKey, policyObj))
-			continue
-		}
-
+		policy := lbc.configuration.GetPolicy(policyKey)
 		if policy == nil {
-			errors = append(errors, fmt.Errorf("policy %s is nil", policyKey))
+			errors = append(errors, fmt.Errorf("policy %s doesn't exist", policyKey))
 			continue
 		}
 
@@ -4335,8 +4453,7 @@ func (lbc *LoadBalancerController) getPolicies(policies []conf_v1.PolicyReferenc
 			continue
 		}
 
-		err = validation.ValidatePolicy(policy, lbc.policyValidationConfig())
-		if err != nil {
+		if err := validation.ValidatePolicy(policy, lbc.policyValidationConfig()); err != nil {
 			errors = append(errors, fmt.Errorf("policy %s is invalid: %w", policyKey, err))
 			continue
 		}
@@ -4714,7 +4831,9 @@ func (lbc *LoadBalancerController) getEndpointsForServiceWithSubselector(targetP
 		return nil, err
 	}
 
-	endps = getEndpointsFromEndpointSlicesForSubselectedPods(targetPort, pods, svcEndpointSlices)
+	endps = getEndpointsFromEndpointSlicesForSubselectedPods(targetPort, pods, svcEndpointSlices, func(eps []discovery_v1.Endpoint) []discovery_v1.Endpoint {
+		return lbc.applyTopologyHints(svc, targetPort, eps)
+	})
 	return endps, nil
 }
 
@@ -4734,7 +4853,7 @@ func selectEndpointSlicesForPort(targetPort int32, esx []discovery_v1.EndpointSl
 	return eps
 }
 
-// filterReadyEndpoinsFrom returns ready Endpoints from given EndpointSlices.
+// filterReadyEndpointsFrom returns ready Endpoints from given EndpointSlices.
 func filterReadyEndpointsFrom(esx []discovery_v1.EndpointSlice) []discovery_v1.Endpoint {
 	epx := make([]discovery_v1.Endpoint, 0, len(esx))
 	for _, es := range esx {
@@ -4750,34 +4869,140 @@ func filterReadyEndpointsFrom(esx []discovery_v1.EndpointSlice) []discovery_v1.E
 	return epx
 }
 
-func getEndpointsFromEndpointSlicesForSubselectedPods(targetPort int32, pods []*api_v1.Pod, svcEndpointSlices []discovery_v1.EndpointSlice) (podEndpoints []podEndpoint) {
-	// Match ready endpoints IP ddresses with Pod's IP. If they match create a new podEnpoint.
-	makePodEndpoints := func(pods []*api_v1.Pod, endpoints []discovery_v1.Endpoint) []podEndpoint {
-		endpointSet := make(map[podEndpoint]struct{})
-
-		for _, pod := range pods {
-			for _, endpoint := range endpoints {
-				for _, address := range endpoint.Addresses {
-					if pod.Status.PodIP == address {
-						addr := ipv6SafeAddrPort(pod.Status.PodIP, targetPort)
-						ownerType, ownerName := getPodOwnerTypeAndName(pod)
-						podEndpoint := podEndpoint{
-							Address: addr,
-							PodName: getPodName(endpoint.TargetRef),
-							MeshPodOwner: configs.MeshPodOwner{
-								OwnerType: ownerType,
-								OwnerName: ownerName,
-							},
-						}
-						endpointSet[podEndpoint] = struct{}{}
-					}
-				}
-			}
-		}
-		return slices.Collect(maps.Keys(endpointSet))
+// filterEndpointsByTopologyHints narrows endpoints using the topology hints
+// that the EndpointSlice controller populates when a Service sets
+// spec.trafficDistribution. It mirrors kube-proxy's topologyModeFromHints:
+//
+//   - If every endpoint has a node hint and at least one is hinted for
+//     nodeName, only endpoints hinted for nodeName are returned (PreferSameNode).
+//   - Otherwise, if every endpoint has a zone hint and at least one is hinted
+//     for zone, only endpoints hinted for zone are returned (PreferSameZone).
+//   - Otherwise all endpoints are returned unchanged.
+//
+// Requiring hints on every endpoint matters: hints are written asynchronously,
+// so a partially hinted set is a transient state, and filtering on it would
+// send all traffic to whichever endpoints happened to be updated first.
+//
+// The endpoints passed in must be the final candidate set (ready, and already
+// narrowed by any subselector) so that the fallback is evaluated against the
+// endpoints that will actually be used.
+//
+// The returned mode is the traffic distribution that was applied
+// (api_v1.ServiceTrafficDistributionPreferSameNode or PreferSameZone), or ""
+// if the endpoints were returned unfiltered.
+func filterEndpointsByTopologyHints(endpoints []discovery_v1.Endpoint, nodeName, zone string) (filtered []discovery_v1.Endpoint, mode string) {
+	if len(endpoints) == 0 || (nodeName == "" && zone == "") {
+		return endpoints, ""
 	}
 
-	return makePodEndpoints(pods, filterReadyEndpointsFrom(selectEndpointSlicesForPort(targetPort, svcEndpointSlices)))
+	allHaveNodeHints, hasEndpointForNode := true, false
+	allHaveZoneHints, hasEndpointForZone := true, false
+
+	for _, ep := range endpoints {
+		if ep.Hints == nil || len(ep.Hints.ForNodes) == 0 {
+			allHaveNodeHints = false
+		} else if endpointHintedForNode(ep, nodeName) {
+			hasEndpointForNode = true
+		}
+		if ep.Hints == nil || len(ep.Hints.ForZones) == 0 {
+			allHaveZoneHints = false
+		} else if endpointHintedForZone(ep, zone) {
+			hasEndpointForZone = true
+		}
+	}
+
+	switch {
+	case allHaveNodeHints && hasEndpointForNode:
+		return slices.DeleteFunc(slices.Clone(endpoints), func(ep discovery_v1.Endpoint) bool {
+			return !endpointHintedForNode(ep, nodeName)
+		}), api_v1.ServiceTrafficDistributionPreferSameNode
+	case allHaveZoneHints && hasEndpointForZone:
+		return slices.DeleteFunc(slices.Clone(endpoints), func(ep discovery_v1.Endpoint) bool {
+			return !endpointHintedForZone(ep, zone)
+		}), api_v1.ServiceTrafficDistributionPreferSameZone
+	default:
+		return endpoints, ""
+	}
+}
+
+// applyTopologyHints applies filterEndpointsByTopologyHints for the
+// controller's node and zone when -enable-topology-aware-routing is set, and
+// logs the decision at debug level for Services whose endpoints carry hints.
+func (lbc *LoadBalancerController) applyTopologyHints(svc *api_v1.Service, targetPort int32, endpoints []discovery_v1.Endpoint) []discovery_v1.Endpoint {
+	if !lbc.topologyAwareRouting {
+		return endpoints
+	}
+
+	filtered, mode := filterEndpointsByTopologyHints(endpoints, lbc.metadata.nodeName, lbc.metadata.zone)
+
+	hinted := slices.ContainsFunc(endpoints, func(ep discovery_v1.Endpoint) bool {
+		return ep.Hints != nil && (len(ep.Hints.ForNodes) > 0 || len(ep.Hints.ForZones) > 0)
+	})
+	if hinted {
+		if mode == "" {
+			mode = "none, hints ignored"
+		}
+		nl.Debugf(lbc.Logger, "Service %s/%s target port %d: topology mode %s (node %q, zone %q), using %d of %d ready endpoints",
+			svc.Namespace, svc.Name, targetPort, mode, lbc.metadata.nodeName, lbc.metadata.zone, len(filtered), len(endpoints))
+	}
+	return filtered
+}
+
+func endpointHintedForNode(ep discovery_v1.Endpoint, nodeName string) bool {
+	if nodeName == "" || ep.Hints == nil {
+		return false
+	}
+	return slices.ContainsFunc(ep.Hints.ForNodes, func(fn discovery_v1.ForNode) bool { return fn.Name == nodeName })
+}
+
+func endpointHintedForZone(ep discovery_v1.Endpoint, zone string) bool {
+	if zone == "" || ep.Hints == nil {
+		return false
+	}
+	return slices.ContainsFunc(ep.Hints.ForZones, func(fz discovery_v1.ForZone) bool { return fz.Name == zone })
+}
+
+// getEndpointsFromEndpointSlicesForSubselectedPods returns the ready endpoints
+// of the Service that belong to the subselected pods. applyTopology, if not
+// nil, is applied after narrowing to the subselected pods, so that the "no
+// endpoint for this node/zone" fallback is evaluated against the pods the
+// upstream will actually use rather than the whole Service.
+func getEndpointsFromEndpointSlicesForSubselectedPods(targetPort int32, pods []*api_v1.Pod, svcEndpointSlices []discovery_v1.EndpointSlice, applyTopology func([]discovery_v1.Endpoint) []discovery_v1.Endpoint) []podEndpoint {
+	// Endpoints are matched to pods by IP. Several pods can share an IP (host
+	// network pods on the same node), so keep all of them.
+	podsByIP := make(map[string][]*api_v1.Pod, len(pods))
+	for _, pod := range pods {
+		podsByIP[pod.Status.PodIP] = append(podsByIP[pod.Status.PodIP], pod)
+	}
+	hasPod := func(addr string) bool {
+		_, ok := podsByIP[addr]
+		return ok
+	}
+
+	endpoints := slices.DeleteFunc(filterReadyEndpointsFrom(selectEndpointSlicesForPort(targetPort, svcEndpointSlices)), func(ep discovery_v1.Endpoint) bool {
+		return !slices.ContainsFunc(ep.Addresses, hasPod)
+	})
+	if applyTopology != nil {
+		endpoints = applyTopology(endpoints)
+	}
+
+	endpointSet := make(map[podEndpoint]struct{})
+	for _, endpoint := range endpoints {
+		for _, address := range endpoint.Addresses {
+			for _, pod := range podsByIP[address] {
+				ownerType, ownerName := getPodOwnerTypeAndName(pod)
+				endpointSet[podEndpoint{
+					Address: ipv6SafeAddrPort(address, targetPort),
+					PodName: getPodName(endpoint.TargetRef),
+					MeshPodOwner: configs.MeshPodOwner{
+						OwnerType: ownerType,
+						OwnerName: ownerName,
+					},
+				}] = struct{}{}
+			}
+		}
+	}
+	return slices.Collect(maps.Keys(endpointSet))
 }
 
 func ipv6SafeAddrPort(addr string, port int32) string {
@@ -4920,7 +5145,8 @@ func (lbc *LoadBalancerController) getEndpointsForPortFromEndpointSlices(endpoin
 		return slices.Collect(maps.Keys(endpointSet))
 	}
 
-	endpoints := makePodEndpoints(targetPort, filterReadyEndpointsFrom(selectEndpointSlicesForPort(targetPort, endpointSlices)))
+	readyEndpoints := filterReadyEndpointsFrom(selectEndpointSlicesForPort(targetPort, endpointSlices))
+	endpoints := makePodEndpoints(targetPort, lbc.applyTopologyHints(svc, targetPort, readyEndpoints))
 	if len(endpoints) == 0 {
 		return nil, fmt.Errorf("no endpointslices for target port %v in service %s", targetPort, svc.Name)
 	}
@@ -5128,6 +5354,14 @@ func (lbc *LoadBalancerController) isHealthCheckEnabled(ing *networking.Ingress)
 
 func formatWarningMessages(w []string) string {
 	return strings.Join(w, "; ")
+}
+
+// appendEventDetail adds detail to msg, separated by "; " only when msg already has content.
+func appendEventDetail(msg, detail string) string {
+	if msg == "" {
+		return detail
+	}
+	return msg + "; " + detail
 }
 
 // IsNginxReady returns ready status of NGINX

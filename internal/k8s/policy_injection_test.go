@@ -94,6 +94,19 @@ var policyStringFields = []policyField{
 		s.RateLimit.Condition = &conf_v1.RateLimitCondition{Variables: &[]conf_v1.VariableCondition{{Name: "$request_method", Match: v}}}
 	}, "GET", nil},
 
+	{"connectionLimit.key", func(s *conf_v1.PolicySpec, v string) {
+		s.ConnectionLimit = baseConnectionLimit()
+		s.ConnectionLimit.Key = v
+	}, "${binary_remote_addr}", []string{`${binary_remote_addr}";ip_hash;#"`, "total;ip_hash;"}},
+	{"connectionLimit.zoneSize", func(s *conf_v1.PolicySpec, v string) {
+		s.ConnectionLimit = baseConnectionLimit()
+		s.ConnectionLimit.ZoneSize = v
+	}, "10m", nil},
+	{"connectionLimit.logLevel", func(s *conf_v1.PolicySpec, v string) {
+		s.ConnectionLimit = baseConnectionLimit()
+		s.ConnectionLimit.LogLevel = v
+	}, "error", nil},
+
 	{"jwt.realm", func(s *conf_v1.PolicySpec, v string) {
 		s.JWTAuth = &conf_v1.JWTAuth{Realm: v, Secret: "jwk-secret"}
 	}, "", nil},
@@ -275,6 +288,10 @@ var policyStringFields = []policyField{
 	{"externalAuth.trustedCertSecret", func(s *conf_v1.PolicySpec, v string) {
 		s.ExternalAuth = &conf_v1.ExternalAuth{AuthURI: "/auth", AuthServiceName: "auth-svc", SSLEnabled: true, SSLVerify: true, TrustedCertSecret: v}
 	}, "externalauth-ca-secret", nil},
+	// Scenario "No injection" of the ExternalAuth response headers design.
+	{"externalAuth.authResponseHeaders[0]", func(s *conf_v1.PolicySpec, v string) {
+		s.ExternalAuth = &conf_v1.ExternalAuth{AuthURI: "/auth", AuthServiceName: "auth-svc", AuthResponseHeaders: []string{v}}
+	}, "X-User", nil},
 
 	{"oidc.authEndpoint", func(s *conf_v1.PolicySpec, v string) {
 		s.OIDC = baseOIDC()
@@ -332,6 +349,10 @@ func baseRateLimit() *conf_v1.RateLimit {
 	return &conf_v1.RateLimit{Rate: "10r/s", Key: "${binary_remote_addr}", ZoneSize: "10M"}
 }
 
+func baseConnectionLimit() *conf_v1.ConnectionLimit {
+	return &conf_v1.ConnectionLimit{Connections: 10, Key: "${binary_remote_addr}", ZoneSize: "10m", RejectCode: new(503), LogLevel: "error"}
+}
+
 func baseCache() *conf_v1.Cache {
 	return &conf_v1.Cache{CacheZoneName: "zone", CacheZoneSize: "10m"}
 }
@@ -356,6 +377,8 @@ func baseOIDC() *conf_v1.OIDC {
 func TestPolicyCannotInjectConfiguration(t *testing.T) {
 	t.Parallel()
 
+	schema := newCRDSchemaGate(t, "../../config/crd/bases/k8s.nginx.org_policies.yaml")
+
 	// Policies are the surface where NGINX Plus adds the most: OIDC and JWT are
 	// Plus-only, so the OSS pass mostly measures that they are refused.
 	for _, isPlus := range []bool{false, true} {
@@ -365,7 +388,7 @@ func TestPolicyCannotInjectConfiguration(t *testing.T) {
 			EnableAppProtect: true,
 		}
 
-		var byValidation, admitted int
+		var bySchema, byValidation, admitted int
 		for _, field := range policyStringFields {
 			benign := policyWithField(field, field.benignValue())
 
@@ -380,9 +403,14 @@ func TestPolicyCannotInjectConfiguration(t *testing.T) {
 				continue
 			}
 
-			// The benign value must survive admission, or every payload for this
-			// field is rejected for the shape of the fixture rather than its
-			// content and the field is never really tested.
+			// The benign object has to clear both admission gates, or the fixture
+			// is wrong for this field and the payloads below would be measuring
+			// the fixture rather than the field.
+			if err := schema.admits(benign); err != nil {
+				t.Errorf("plus=%v field=%s: a benign value does not satisfy the CRD schema, so the fixture is wrong: %v",
+					isPlus, field.name, err)
+				continue
+			}
 			if err := validation.ValidatePolicy(benign, cfg); err != nil {
 				t.Errorf("plus=%v field=%s: the benign value %q is rejected at admission, so the fixture is wrong: %v",
 					isPlus, field.name, field.benignValue(), err)
@@ -399,6 +427,13 @@ func TestPolicyCannotInjectConfiguration(t *testing.T) {
 			for _, payload := range payloads {
 				policy := policyWithField(field, payload)
 
+				// Gate 1a. Anything the API server refuses never reaches the
+				// controller, so it cannot reach configuration either.
+				if schema.admits(policy) != nil {
+					bySchema++
+					continue
+				}
+				// Gate 1b.
 				if validation.ValidatePolicy(policy, cfg) != nil {
 					byValidation++
 					continue
@@ -419,13 +454,17 @@ func TestPolicyCannotInjectConfiguration(t *testing.T) {
 			}
 		}
 
+		if bySchema == 0 {
+			t.Errorf("plus=%v: no payload was rejected by the CRD schema, so that gate is not tested here", isPlus)
+		}
 		if byValidation == 0 {
 			t.Errorf("plus=%v: no payload was rejected by Go validation", isPlus)
 		}
 		if admitted == 0 {
 			t.Errorf("plus=%v: every payload was rejected at admission, so the rendering was never exercised", isPlus)
 		}
-		t.Logf("plus=%v: %d rejected by Go validation, %d admitted and rendered as data", isPlus, byValidation, admitted)
+		t.Logf("plus=%v: %d rejected by the CRD schema, %d by the Go validation, %d admitted and rendered as data",
+			isPlus, bySchema, byValidation, admitted)
 	}
 }
 

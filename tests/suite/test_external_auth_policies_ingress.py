@@ -5,17 +5,21 @@ import requests
 from kubernetes.client.rest import ApiException
 from settings import TEST_DATA
 from suite.utils.external_auth_utils import (
+    RETURNED_HEADERS,
     build_ext_auth_headers,
     ext_auth_backend_src,
     ext_auth_pol_custom_port_src,
     ext_auth_pol_invalid_src,
     ext_auth_pol_invalid_svc_src,
+    ext_auth_pol_response_headers_src,
     ext_auth_pol_signin_src,
     ext_auth_pol_valid_multi_src,
     ext_auth_pol_valid_src,
     invalid_credentials,
+    lines_named,
     valid_auth_headers,
     valid_credentials,
+    wait_and_request_lines,
 )
 from suite.utils.policy_resources_utils import (
     create_policy_from_yaml,
@@ -25,6 +29,7 @@ from suite.utils.policy_resources_utils import (
 from suite.utils.resources_utils import (
     delete_items_from_yaml,
     ensure_response_from_backend,
+    get_e2e_run_selector,
     scale_deployment,
     wait_before_test,
     wait_until_all_pods_are_ready,
@@ -46,6 +51,11 @@ ext_auth_ing_mergeable_invalid_svc_src = (
 )
 ext_auth_ing_minion_policy_src = f"{TEST_DATA}/external-auth/ingress/minion-policy/ext-auth-ingress.yaml"
 ext_auth_ing_mergeable_override_src = f"{TEST_DATA}/external-auth/ingress/mergeable-override/ext-auth-ingress.yaml"
+
+ext_auth_ing_response_headers_src = f"{TEST_DATA}/external-auth/ingress/standard-response-headers/ext-auth-ingress.yaml"
+ext_auth_ing_response_headers_minion_src = (
+    f"{TEST_DATA}/external-auth/ingress/mergeable-response-headers-minion/ext-auth-ingress.yaml"
+)
 
 
 @pytest.mark.policies
@@ -141,6 +151,57 @@ class TestExternalAuthPoliciesIngress:
         )
 
         resp = requests.get(ext_auth_ingress.request_url, headers=headers)
+        print(f"Status: {resp.status_code}")
+
+        if credentials == valid_credentials:
+            assert resp.status_code == 200
+            assert "Request ID:" in resp.text
+        else:
+            assert resp.status_code == 401
+            assert "Authorization Required" in resp.text
+
+    @pytest.mark.parametrize("credentials", [valid_credentials, invalid_credentials])
+    @pytest.mark.parametrize("ext_auth_setup", [([ext_auth_pol_valid_src],)], indirect=True)
+    @pytest.mark.parametrize(
+        "ext_auth_ingress,check404",
+        [
+            pytest.param(ext_auth_ing_standard_src, False, id="standard"),
+            pytest.param(ext_auth_ing_mergeable_src, True, id="mergeable"),
+        ],
+        indirect=["ext_auth_ingress"],
+    )
+    def test_external_auth_policy_spoofed_headers_and_non_get(
+        self,
+        crd_ingress_controller,
+        ext_auth_setup,
+        ext_auth_ingress,
+        check404,
+        credentials,
+    ):
+        """
+        Test external-auth policy boundary on Ingress with client-supplied spoofed headers
+        and non-GET (POST) request.
+        Verifies that spoofed headers (X-Forwarded-Prefix, X-Forwarded-URI, X-Forwarded-Method,
+        X-Original-URI) are sanitized by NGINX and not forwarded to the auth backend,
+        and requests are successfully authenticated (or rejected if unauthorized).
+        """
+        headers = build_ext_auth_headers(EXT_AUTH_HOST, credentials)
+        headers.update(
+            {
+                "X-Forwarded-Prefix": "/malicious-prefix",
+                "X-Forwarded-URI": "/malicious-uri",
+                "X-Forwarded-Method": "DELETE",
+                "X-Original-URI": "/malicious-uri",
+            }
+        )
+        ensure_response_from_backend(
+            ext_auth_ingress.request_url,
+            ext_auth_ingress.ingress_host,
+            additional_headers=valid_auth_headers(),
+            check404=check404,
+        )
+
+        resp = requests.post(ext_auth_ingress.request_url, headers=headers)
         print(f"Status: {resp.status_code}")
 
         if credentials == valid_credentials:
@@ -314,6 +375,7 @@ class TestExternalAuthPoliciesIngress:
         test_namespace,
         ext_auth_setup,
         ext_auth_ingress,
+        e2e_run_id,
     ):
         """
         Test that the Ingress recovers after external auth backend endpoints
@@ -344,7 +406,7 @@ class TestExternalAuthPoliciesIngress:
         # Phase 3: scale back to 1 -- endpoints recover -> 200
         print("Scale external-auth deployment back to 1")
         scale_deployment(kube_apis.v1, kube_apis.apps_v1_api, "external-auth", test_namespace, 1)
-        wait_until_all_pods_are_ready(kube_apis.v1, test_namespace)
+        wait_until_all_pods_are_ready(kube_apis.v1, test_namespace, get_e2e_run_selector(e2e_run_id))
         # Poll until the full auth path (backend + auth subrequest) returns 200,
         # giving NGINX time to pick up the recovered endpoints and reload.
         resp3 = None
@@ -489,3 +551,22 @@ class TestExternalAuthPoliciesIngress:
 
         assert resp.status_code == 200
         assert "Request ID:" in resp.text
+
+    # authResponseHeaders acceptance scenarios (docs/developer/external-auth-response-headers-high-level-design.md)
+
+    @pytest.mark.parametrize("ext_auth_setup", [([ext_auth_pol_response_headers_src],)], indirect=True)
+    @pytest.mark.parametrize(
+        "ext_auth_ingress",
+        [
+            pytest.param(ext_auth_ing_response_headers_src, id="standard"),
+            pytest.param(ext_auth_ing_response_headers_minion_src, id="mergeable-minion"),
+        ],
+        indirect=True,
+    )
+    def test_every_attachment_point_forwards(
+        self, crd_ingress_controller, ext_auth_setup, headers_echo_backend, ext_auth_ingress
+    ):
+        """The backend receives one line for each listed header that the auth service returned, as P spells it."""
+        lines = wait_and_request_lines(ext_auth_ingress.request_url, ext_auth_ingress.ingress_host)
+        for name, value in RETURNED_HEADERS:
+            assert lines_named(lines, name) == [(name, value)]

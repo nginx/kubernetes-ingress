@@ -39,6 +39,23 @@
       "minimumReleaseAge": "3 days"
     },
     {
+      "description": "Direct deps in requirements.in are unpinned, so Renovate only sees a locked version from the lock file. 'update-lockfile' makes it bump that lock entry (via --upgrade-package) instead of looking for a range to rewrite.",
+      "matchManagers": [
+        "pip-compile"
+      ],
+      "rangeStrategy": "update-lockfile"
+    },
+    {
+      "description": "pip-compile leaves transitive (indirect) deps disabled by default; enable them so lock files keep updating on every run. They are re-resolved with uv/pip-compile, so hashes are always regenerated in full.",
+      "matchManagers": [
+        "pip-compile"
+      ],
+      "matchDepTypes": [
+        "indirect"
+      ],
+      "enabled": true
+    },
+    {
       "addLabels": [
         "javascript"
       ],
@@ -92,6 +109,21 @@
       ],
       "matchManagers": [
         "github-actions"
+      ],
+      "groupName": "github actions",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Bump the scout-cache action's version/sha inputs in the same PR as the docker/scout-action `uses:` pin, so the shared binary always matches the action.",
+      "addLabels": [
+        "github_actions",
+        "skip changelog"
+      ],
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "docker/scout-action"
       ],
       "groupName": "github actions",
       "minimumReleaseAge": "3 days"
@@ -274,6 +306,7 @@
       "matchDatasources": [
         "docker",
         "github-releases",
+        "github-tags",
         "go",
         "golang-version"
       ],
@@ -296,16 +329,6 @@
         "**/*.md"
       ],
       "enabled": false
-    },
-    {
-      "description": "Hold external-dns at v0.20.x. From v0.21.0 its CRD source ignores --crd-source-apiversion and only reads externaldns.k8s.io/v1alpha1, which breaks the externaldns.nginx.org/v1 integration used by the example and the e2e fixture. Remove once NIC supports the upstream group - see https://github.com/nginx/kubernetes-ingress/issues/9779.",
-      "matchDatasources": [
-        "docker"
-      ],
-      "matchPackageNames": [
-        "registry.k8s.io/external-dns/external-dns"
-      ],
-      "allowedVersions": "/^v0\\.([0-9]|1[0-9]|20)\\.[0-9]+$/"
     }
   ],
   "kubernetes": {
@@ -320,6 +343,17 @@
     ]
   },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update version + sha pairs pinned with a `# renovate-digest:` comment in Github Actions workflows and composite actions (e.g. the scout-cache action inputs in ci.yml and security-scan)",
+      "managerFilePatterns": [
+        "/.github/workflows/.+\\.ya?ml$/",
+        "/.github/actions/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "version: (?<currentValue>\\S+)\\s+sha: (?<currentDigest>[a-f0-9]{40}) # renovate-digest: datasource=(?<datasource>[a-z-]+?) depName=(?<depName>\\S+)"
+      ]
+    },
     {
       "customType": "regex",
       "description": "Update env variable version in Github Actions workflow",
@@ -385,6 +419,19 @@
         "\\s+(?:[[:word:]]-)?version: (?<currentValue>.+?) # renovate: datasource=(?<datasource>.+?) depName=(?<depName>.+?)(?: (?:packageName|lookupName)=(?<packageName>.+?))?(?: versioning=(?<versioning>.+?))?\\s",
         "\\s*[[:word:]]+?_VERSION=(?<currentValue>.+?) # renovate: datasource=(?<datasource>.+?) depName=(?<depName>.+?)(?: (?:packageName|lookupName)=(?<packageName>.+?))?(?: versioning=(?<versioning>.+?))?\\s"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Update the UBI packages image digest in the Makefile and the build/Dockerfile ARG. Both use a registry variable in the image reference, which the dockerfile manager skips, so depNameTemplate pins the lookup name.",
+      "managerFilePatterns": [
+        "/(^|/)Makefile$/",
+        "/^build\\/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "UBI10_PACKAGES_IMAGE\\s*\\??=\\s*[^\\r\\n]*?/nginx/dependencies/nginx-ubi:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "depNameTemplate": "ghcr.io/nginx/dependencies/nginx-ubi",
+      "datasourceTemplate": "docker"
     },
     {
       "customType": "regex",
@@ -454,7 +501,7 @@
   "automergeType": "pr",
   "baseBranchPatterns": [
     "main",
-    "release-5.6",
+    "release-5.8",
     "release-2026-lts"
   ],
   "commitBodyTable": true,
@@ -490,6 +537,14 @@
     "yarnDedupeHighest",
     "npmDedupe"
   ],
+  "pip-compile": {
+    "managerFilePatterns": [
+      "/(^|/)requirements\\.txt$/"
+    ]
+  },
+  "pip_requirements": {
+    "enabled": false
+  },
   "pre-commit": {
     "enabled": true
   },

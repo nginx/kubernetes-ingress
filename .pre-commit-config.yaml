@@ -37,7 +37,9 @@ repos:
     hooks:
       - id: golangci-lint
         name: golangci-lint
-        description: Fast linters runner for Go. Note that only modified files are linted, so linters like 'unused' that need to scan all files won't work as expected.
+        description: >-
+          Fast linters runner for Go. Note that only modified files are linted,
+          so linters like 'unused' that need to scan all files won't work as expected.
         entry: golangci-lint run --new-from-rev HEAD --fix
         types: [go]
         language: golang
@@ -55,16 +57,43 @@ repos:
 
       - id: validate-workflow-gating
         name: validate workflow gating
-        description: Ensures every non-mirror workflow job is gated to the nginx/kubernetes-ingress repository.
+        description: Ensures every workflow job is gated to the public repository, the internal repository, or both.
         entry: .github/scripts/validate-workflow-gating.sh
         language: golang
-        additional_dependencies: ["github.com/mikefarah/yq/v4@v4.54.1"]
+        additional_dependencies: ["github.com/mikefarah/yq/v4@v4.54.3"]
         files: ^\.github/workflows/.*\.ya?ml$
         pass_filenames: false
         require_serial: true
 
+      - id: validate-image-matrices
+        name: validate image matrices
+        description: Ensures image matrix definitions follow schema and invariant rules.
+        entry: .github/scripts/validate-image-matrices.sh
+        language: script
+        files: ^(\.github/data/matrix-images-.*\.json|build/Dockerfile)$
+        pass_filenames: false
+        require_serial: true
+
+      - id: test-image-matrices
+        name: test image matrices validator script
+        description: Runs unit tests for the image matrix validator.
+        entry: .github/scripts/validate-image-matrices_test.sh
+        language: script
+        files: ^\.github/scripts/validate-image-matrices(_test)?\.sh$
+        pass_filenames: false
+        require_serial: true
+
+      - id: test-nkp-catalog-new-version
+        name: test NKP catalog new-version script
+        description: Runs unit tests for the script that generates NKP Partner Catalog bundles.
+        entry: .github/scripts/nkp-catalog-new-version_test.sh
+        language: script
+        files: ^\.github/scripts/nkp-catalog-new-version(_test)?\.sh$
+        pass_filenames: false
+        require_serial: true
+
   - repo: https://github.com/asottile/pyupgrade
-    rev: v3.21.2
+    rev: v3.22.0
     hooks:
       - id: pyupgrade
 
@@ -74,7 +103,7 @@ repos:
       - id: isort
 
   - repo: https://github.com/psf/black-pre-commit-mirror
-    rev: 26.10.0
+    rev: 26.10.1
     hooks:
       - id: black
 
@@ -91,7 +120,7 @@ repos:
           ]
 
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 0.38.2
+    rev: 0.39.0
     hooks:
       - id: check-jsonschema
         name: "Check Helm Chart JSON Schema"
@@ -100,12 +129,19 @@ repos:
         args: ["--schemafile", "charts/nginx-ingress/values.schema.json"]
 
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.23.3
+    rev: v0.24.1
     hooks:
       - id: markdownlint-cli2
-        args: [ "**/*.md", "--fix" ]
+        args: ["**/*.md", "--fix"]
         pass_filenames: false
         always_run: true
+
+  # Rules are in .yamllint.yaml file
+  # See https://yamllint.readthedocs.io/en/stable/rules.html# for rule descriptions
+  - repo: https://github.com/adrienverge/yamllint.git
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
 
   - repo: https://github.com/rhysd/actionlint
     rev: v1.7.12
@@ -120,5 +156,5 @@ repos:
         args: ["-shellcheck", ""]
 
 ci:
-  skip: [golangci-lint, check-jsonschema, markdownlint-cli2]
+  skip: [golangci-lint, check-jsonschema, markdownlint-cli2, validate-image-matrices, test-image-matrices]
   autoupdate_schedule: quarterly # We use renovate for more frequent updates and there's no way to disable autoupdate

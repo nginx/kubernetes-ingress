@@ -5,17 +5,22 @@ import pytest
 import requests
 import yaml
 from settings import TEST_DATA
-from suite.utils.policy_resources_utils import delete_policy
+from suite.utils.custom_assertions import assert_valid_vs
+from suite.utils.jwt_authorization_utils import get_with_token, vs_manifest
+from suite.utils.policy_resources_utils import apply_and_wait_for_valid_policy, delete_policy
 from suite.utils.resources_utils import (
     create_example_app,
     create_secret_from_yaml,
     delete_common_app,
     delete_secret,
+    generate_e2e_run_id,
+    get_e2e_run_selector,
     replace_configmap_from_yaml,
     wait_before_test,
     wait_until_all_pods_are_ready,
 )
 from suite.utils.vs_vsr_resources_utils import (
+    create_virtual_server,
     create_virtual_server_from_yaml,
     delete_and_create_vs_from_yaml,
     delete_virtual_server,
@@ -40,6 +45,7 @@ jwt_vs_invalid_pol_route_subpath_src = (
     f"{TEST_DATA}/jwt-policy-jwksuri/virtual-server/virtual-server-invalid-policy-route-subpath.yaml"
 )
 jwt_cm_src = f"{TEST_DATA}/jwt-policy-jwksuri/configmap/nginx-config.yaml"
+jwt_authz_unavailable_src = f"{TEST_DATA}/jwt-policy/authorization/policy-jwks-unavailable.yaml"
 keycloak_src = f"{TEST_DATA}/oidc/keycloak.yaml"
 keycloak_vs_src = f"{TEST_DATA}/oidc/virtual-server-idp.yaml"
 
@@ -59,13 +65,14 @@ def keycloak_setup(request, kube_apis, test_namespace, ingress_controller_endpoi
 
     # Create Keycloak resources and setup Keycloak idp
 
+    e2e_run_id = generate_e2e_run_id()
     secret_name = create_secret_from_yaml(
         kube_apis.v1, test_namespace, f"{TEST_DATA}/virtual-server-tls/tls-secret.yaml"
     )
     keycloak_address = "keycloak.example.com"
-    create_example_app(kube_apis, "keycloak", test_namespace)
+    create_example_app(kube_apis, "keycloak", test_namespace, e2e_run_id=e2e_run_id)
     wait_before_test()
-    wait_until_all_pods_are_ready(kube_apis.v1, test_namespace)
+    wait_until_all_pods_are_ready(kube_apis.v1, test_namespace, get_e2e_run_selector(e2e_run_id))
     keycloak_vs_name = create_virtual_server_from_yaml(kube_apis.custom_objects, keycloak_vs_src, test_namespace)
     wait_before_test()
 
@@ -191,6 +198,7 @@ def keycloak_setup(request, kube_apis, test_namespace, ingress_controller_endpoi
     ],
     indirect=True,
 )
+@pytest.mark.usefixtures("restore_configmap")
 class TestJWTPoliciesVsJwksuri:
     @pytest.mark.parametrize("jwt_virtual_server", [jwt_vs_spec_src, jwt_vs_route_src, jwt_spec_and_route_src])
     def test_jwt_policy_jwksuri(
@@ -496,3 +504,71 @@ class TestJWTPoliciesVsJwksuri:
 
         assert resp_2_no_token.status_code == 401 and f"Authorization Required" in resp_2_no_token.text
         assert resp_2_valid_token.status_code == 200 and f"Request ID:" in resp_2_valid_token.text
+
+
+@pytest.mark.skip_for_nginx_oss
+@pytest.mark.policies
+@pytest.mark.policies_jwt
+@pytest.mark.parametrize(
+    "crd_ingress_controller, virtual_server_setup",
+    [
+        (
+            {
+                "type": "complete",
+                "extra_args": [
+                    f"-enable-custom-resources",
+                    f"-enable-leader-election=false",
+                ],
+            },
+            {
+                "example": "virtual-server",
+                "app_type": "simple",
+            },
+        )
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("restore_configmap")
+class TestJWTAuthorizationJwksUnavailable:
+    def test_keys_unavailable_rejects_requests(
+        self,
+        kube_apis,
+        ingress_controller_prerequisites,
+        crd_ingress_controller,
+        virtual_server_setup,
+        test_namespace,
+    ):
+        """
+        With claim authorization configured and a JWKS URI that cannot be reached, no key can be fetched
+        or cached, so every request is rejected, with and without a token. It never reaches the
+        backend, and no request is let through unauthorized.
+        """
+        replace_configmap_from_yaml(
+            kube_apis.v1,
+            ingress_controller_prerequisites.config_map["metadata"]["name"],
+            ingress_controller_prerequisites.namespace,
+            jwt_cm_src,
+        )
+        pol_name = apply_and_wait_for_valid_policy(kube_apis, test_namespace, jwt_authz_unavailable_src)
+
+        vs = vs_manifest(std_vs_src, spec_policy=pol_name)
+        delete_virtual_server(kube_apis.custom_objects, virtual_server_setup.vs_name, virtual_server_setup.namespace)
+        create_virtual_server(kube_apis.custom_objects, vs, virtual_server_setup.namespace)
+        assert_valid_vs(kube_apis, virtual_server_setup.namespace, virtual_server_setup.vs_name)
+
+        try:
+            statuses = [
+                get_with_token(virtual_server_setup.backend_1_url, virtual_server_setup.vs_host, token).status_code
+                for token in [None, "basic"]
+            ]
+        finally:
+            delete_policy(kube_apis.custom_objects, pol_name, test_namespace)
+            delete_and_create_vs_from_yaml(
+                kube_apis.custom_objects,
+                virtual_server_setup.vs_name,
+                std_vs_src,
+                virtual_server_setup.namespace,
+            )
+
+        assert all(status in (401, 500, 502, 503) for status in statuses), statuses
+        assert 200 not in statuses

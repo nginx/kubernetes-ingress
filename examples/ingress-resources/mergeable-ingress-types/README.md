@@ -40,6 +40,7 @@ Minions cannot contain the following annotations:
 - nginx.org/hsts-max-age
 - nginx.org/hsts-include-subdomains
 - nginx.org/server-tokens
+- nginx.org/http2
 - nginx.org/listen-ports
 - nginx.org/listen-ports-ssl
 - nginx.org/server-snippets
@@ -78,6 +79,18 @@ Minions inherent the following annotations from the master, unless they override
 - nginx.org/limit-req-scale
 
 Note: Ingress Resources with more than one host cannot be used.
+
+### Policies
+
+Masters and minions can both reference policies with the `nginx.org/policies` and `nginx.com/policies` annotations.
+Unlike the annotations listed above, these annotations are not copied from the master to minions. Instead, where a
+policy applies depends on which resource references it:
+
+- Policies referenced by the master apply to every path of the host.
+- Policies referenced by a minion apply only to the paths of that minion. For those paths, a minion policy takes
+  precedence over a master policy of the same type
+- IngressMTLS policies can only be referenced by the master, because NGINX verifies client certificates for the whole
+  host.
 
 ## Example
 

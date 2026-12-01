@@ -11,6 +11,7 @@ from suite.utils.nginx_api_utils import (
     wait_for_zone_sync_nodes_online,
 )
 from suite.utils.resources_utils import (
+    IC_SELECTOR,
     are_all_pods_in_ready_state,
     create_example_app,
     create_items_from_yaml,
@@ -18,6 +19,8 @@ from suite.utils.resources_utils import (
     delete_items_from_yaml,
     ensure_connection_to_public_endpoint,
     ensure_response_from_backend,
+    generate_e2e_run_id,
+    get_e2e_run_selector,
     get_first_pod_name,
     get_ingress_nginx_template_conf,
     get_pod_list,
@@ -71,19 +74,20 @@ def annotations_setup(
     test_namespace,
 ) -> AnnotationsSetup:
     print("------------------------- Deploy Ingress with rate-limit annotations -----------------------------------")
+    e2e_run_id = generate_e2e_run_id()
     src = f"{TEST_DATA}/rate-limit/ingress/{request.param}/annotations-rl-ingress.yaml"
     create_items_from_yaml(kube_apis, src, test_namespace)
     ingress_name = get_name_from_yaml(src)
     ingress_host = get_first_ingress_host_from_yaml(src)
     request_url = f"http://{ingress_controller_endpoint.public_ip}:{ingress_controller_endpoint.port}/backend1"
 
-    create_example_app(kube_apis, "simple", test_namespace)
-    wait_until_all_pods_are_ready(kube_apis.v1, test_namespace)
+    create_example_app(kube_apis, "simple", test_namespace, e2e_run_id=e2e_run_id)
+    wait_until_all_pods_are_ready(kube_apis.v1, test_namespace, get_e2e_run_selector(e2e_run_id))
 
     ensure_connection_to_public_endpoint(
         ingress_controller_endpoint.public_ip, ingress_controller_endpoint.port, ingress_controller_endpoint.port_ssl
     )
-    ic_pod_name = get_first_pod_name(kube_apis.v1, ingress_controller_prerequisites.namespace)
+    ic_pod_name = get_first_pod_name(kube_apis.v1, ingress_controller_prerequisites.namespace, IC_SELECTOR)
 
     def fin():
         if request.config.getoption("--skip-fixture-teardown") == "no":
@@ -102,6 +106,25 @@ def annotations_setup(
         test_namespace,
         request_url,
     )
+
+
+@pytest.fixture
+def zone_sync_configmap(kube_apis, ingress_controller_prerequisites):
+    """Enable zone sync for one test and always restore the default ConfigMap.
+
+    The ConfigMap is shared by the whole session, so a test that fails before its own
+    cleanup would leave zone sync on and break later rate-limit tests (e.g. test_rl_policies).
+    """
+    ns = ingress_controller_prerequisites.namespace
+    print("Apply minimal zone_sync nginx-config map")
+    try:
+        replace_configmap_from_yaml(
+            kube_apis.v1, "nginx-config", ns, f"{TEST_DATA}/zone-sync/configmap-with-zonesync-minimal.yaml"
+        )
+        yield
+    finally:
+        print("Restore default nginx-config map")
+        replace_configmap_from_yaml(kube_apis.v1, "nginx-config", ns, f"{TEST_DATA}/zone-sync/default-configmap.yaml")
 
 
 @pytest.mark.annotations
@@ -143,6 +166,7 @@ class TestRateLimitIngressZoneSync:
         ingress_controller_endpoint,
         ingress_controller_prerequisites,
         test_namespace,
+        zone_sync_configmap,
     ):
         """
         Test pods are scaled to 3, ZoneSync is enabled & annotated ratelimit zone is synced
@@ -150,21 +174,12 @@ class TestRateLimitIngressZoneSync:
         src = f"{TEST_DATA}/rate-limit/ingress/standard/annotations-rl-ingress.yaml"
         NGINX_API_VERSION = 9
         replica_count = 3
-        configmap_name = "nginx-config"
 
-        print("Step 1: apply minimal zone_sync nginx-config map")
-        replace_configmap_from_yaml(
-            kube_apis.v1,
-            configmap_name,
-            ingress_controller_prerequisites.namespace,
-            f"{TEST_DATA}/zone-sync/configmap-with-zonesync-minimal.yaml",
-        )
-
-        print("Step 2: apply Ingress")
+        print("Step 1: apply Ingress")
         ingress_name = get_name_from_yaml(src)
         create_items_from_yaml(kube_apis, src, test_namespace)
 
-        print(f"Step 3: scale deployments to {replica_count}")
+        print(f"Step 2: scale deployments to {replica_count}")
         scale_deployment(
             kube_apis.v1,
             kube_apis.apps_v1_api,
@@ -175,10 +190,10 @@ class TestRateLimitIngressZoneSync:
 
         wait_before_test()
 
-        print("Step 4: check if pods are ready")
-        wait_until_all_pods_are_ready(kube_apis.v1, ingress_controller_prerequisites.namespace)
+        print("Step 3: check if pods are ready")
+        wait_until_all_pods_are_ready(kube_apis.v1, ingress_controller_prerequisites.namespace, IC_SELECTOR)
 
-        print("Step 5: check plus api for zone sync")
+        print("Step 4: check plus api for zone sync")
         api_url = f"http://{ingress_controller_endpoint.public_ip}:{ingress_controller_endpoint.api_port}"
 
         stream_url = f"{api_url}/api/{NGINX_API_VERSION}/stream"
@@ -187,7 +202,7 @@ class TestRateLimitIngressZoneSync:
         zone_sync_url = f"{stream_url}/zone_sync"
         assert wait_for_zone_sync_nodes_online(zone_sync_url, replica_count)
 
-        print("Step 6: check plus api if zone is synced")
+        print("Step 5: check plus api if zone is synced")
         assert check_synced_zone_exists(zone_sync_url, ingress_name)
 
         # revert changes
@@ -199,12 +214,6 @@ class TestRateLimitIngressZoneSync:
             1,
         )
         delete_items_from_yaml(kube_apis, src, test_namespace)
-        replace_configmap_from_yaml(
-            kube_apis.v1,
-            configmap_name,
-            ingress_controller_prerequisites.namespace,
-            f"{TEST_DATA}/zone-sync/default-configmap.yaml",
-        )
 
 
 @pytest.mark.annotations
@@ -219,11 +228,11 @@ class TestRateLimitIngressScaled:
         ns = ingress_controller_prerequisites.namespace
         scale_deployment(kube_apis.v1, kube_apis.apps_v1_api, "nginx-ingress", ns, 4)
         count = 0
-        while (not are_all_pods_in_ready_state(kube_apis.v1, ns)) and count < 10:
+        while (not are_all_pods_in_ready_state(kube_apis.v1, ns, IC_SELECTOR)) and count < 10:
             count += 1
             wait_before_test()
 
-        ic_pods = get_pod_list(kube_apis.v1, ns)
+        ic_pods = get_pod_list(kube_apis.v1, ns, IC_SELECTOR)
         flag = False
         retries = 0
         while flag is False and retries < 10:
@@ -248,28 +257,19 @@ class TestRateLimitIngressScaled:
 @pytest.mark.parametrize("annotations_setup", ["standard-scaled", "mergeable-scaled"], indirect=True)
 class TestRateLimitIngressScaledWithZoneSync:
     def test_ingress_rate_limit_scaled_with_zone_sync(
-        self, kube_apis, annotations_setup, ingress_controller_prerequisites, test_namespace
+        self, kube_apis, annotations_setup, ingress_controller_prerequisites, test_namespace, zone_sync_configmap
     ):
         """
         Test if rate-limit scaling works with standard and mergeable ingresses
         """
-        print("Step 1: apply minimal zone_sync nginx-config map")
-        configmap_name = "nginx-config"
-        replace_configmap_from_yaml(
-            kube_apis.v1,
-            configmap_name,
-            ingress_controller_prerequisites.namespace,
-            f"{TEST_DATA}/zone-sync/configmap-with-zonesync-minimal.yaml",
-        )
-
-        print("Step 2: scale deployments to 2")
+        print("Step 1: scale deployments to 2")
         ns = ingress_controller_prerequisites.namespace
         scale_deployment(kube_apis.v1, kube_apis.apps_v1_api, "nginx-ingress", ns, 2)
 
-        print("Step 3: check if pods are ready")
-        wait_until_all_pods_are_ready(kube_apis.v1, ingress_controller_prerequisites.namespace)
+        print("Step 2: check if pods are ready")
+        wait_until_all_pods_are_ready(kube_apis.v1, ingress_controller_prerequisites.namespace, IC_SELECTOR)
 
-        print("Step 4: check sync in config")
+        print("Step 3: check sync in config")
         ingress_name = annotations_setup.ingress_name
         if "mergeable-scaled" in annotations_setup.ingress_src_file:
             minions_info = get_minions_info_from_yaml(annotations_setup.ingress_src_file)
@@ -282,7 +282,7 @@ class TestRateLimitIngressScaledWithZoneSync:
             f"limit_req_zone {key} zone={annotations_setup.namespace}/{ingress_name}_sync:{zone_size} rate={rate} sync;"
         )
 
-        ic_pods = get_pod_list(kube_apis.v1, ns)
+        ic_pods = get_pod_list(kube_apis.v1, ns, IC_SELECTOR)
         assert len(ic_pods) == 2, f"Expected 2 pods, but found {len(ic_pods)}"
         for i, pod in enumerate(ic_pods):
             flag = False
@@ -305,5 +305,5 @@ class TestRateLimitIngressScaledWithZoneSync:
 
             assert flag, f"Failed to find expected configuration line in pod {pod.metadata.name} after 5 retries"
 
-        print("Step 5: clean up")
+        print("Step 4: clean up")
         scale_deployment(kube_apis.v1, kube_apis.apps_v1_api, "nginx-ingress", ns, 1)

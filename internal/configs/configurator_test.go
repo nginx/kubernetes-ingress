@@ -70,7 +70,7 @@ func createTestConfiguratorWithManager(t *testing.T, manager nginx.Manager) *Con
 		IsLatencyMetricsEnabled: false,
 		NginxVersion:            nginx.NewVersion("nginx version: nginx/1.25.3 (nginx-plus-r31)"),
 	})
-	cnf.isReloadsEnabled = true
+	cnf.EnableReloads()
 	return cnf
 }
 
@@ -110,7 +110,7 @@ func createTestConfiguratorInvalidIngressTemplate(t *testing.T) *Configurator {
 		IsPrometheusEnabled:     false,
 		IsLatencyMetricsEnabled: false,
 	})
-	cnf.isReloadsEnabled = true
+	cnf.EnableReloads()
 	return cnf
 }
 
@@ -579,7 +579,7 @@ func TestUpdatePlusExternalAuthEndpoints(t *testing.T) {
 				updatedUpstreams: make(map[string][]string),
 			}
 			cnf := createTestConfiguratorWithManager(t, mgr)
-			cnf.isReloadsEnabled = true
+			cnf.EnableReloads()
 
 			err := cnf.updatePlusExternalAuthEndpoints(
 				tt.policies, tt.endpoints, tt.parentIngress, nginx.ServerConfig{},
@@ -3182,9 +3182,11 @@ server {
         {{- else }}
     {{ makeHTTPSListener $s | printf }}
         {{- end }}
-        {{- if $ssl.HTTP2 }}
+    {{- end }}
+    {{- if $s.HTTP2 }}
     http2 on;
-        {{- end }}
+    {{- end }}
+    {{- with $ssl := $s.SSL }}
 
         {{- if $ssl.RejectHandshake }}
     ssl_reject_handshake on;
@@ -3710,7 +3712,7 @@ server {
     {{- end }}
 
     {{- with $ssl := $s.SSL }}
-        {{ if $ssl.HTTP2 }}
+        {{ if $s.HTTP2 }}
 	location @grpc_deadline_exceeded {
         default_type application/grpc;
         add_header content-type application/grpc;
@@ -4441,5 +4443,28 @@ func TestDualResolutionNoCollision(t *testing.T) {
 			t.Errorf("collision detected on path %q", p)
 		}
 		seen[p] = true
+	}
+}
+
+func TestGetWeightUpdates(t *testing.T) {
+	t.Parallel()
+
+	vs := &conf_v1.VirtualServer{ObjectMeta: meta_v1.ObjectMeta{Namespace: "default", Name: "cafe"}}
+	splitClients := []version2.TwoWaySplitClients{
+		{Key: "k1", ZoneName: "z1", Weights: []int{30, 70}, SplitClientsIndex: 0},
+		{Key: "k2", ZoneName: "z2", Weights: []int{100}, SplitClientsIndex: 1}, // skipped: not two-way
+	}
+
+	cnf := createTestConfigurator(t)
+
+	cnf.staticCfgParams.DynamicWeightChangesReload = false
+	if got := cnf.getWeightUpdates(vs, splitClients); got != nil {
+		t.Errorf("getWeightUpdates() with feature disabled = %v, want nil", got)
+	}
+
+	cnf.staticCfgParams.DynamicWeightChangesReload = true
+	want := []WeightUpdate{{Zone: "z1", Key: "k1", Value: NewVSVariableNamer(vs).GetNameOfKeyOfMapForWeights(0, 30, 70)}}
+	if got := cnf.getWeightUpdates(vs, splitClients); !cmp.Equal(want, got) {
+		t.Error(cmp.Diff(want, got))
 	}
 }
