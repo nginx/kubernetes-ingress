@@ -49,7 +49,7 @@ server {
   - For `exp` (Expiration Time), NGINX accepts the token while `current_time <= exp + leeway`.
   - For `nbf` (Not Before), NGINX accepts the token when `current_time >= nbf - leeway`.
 - **Key Source Independence.** `auth_jwt_leeway` applies to claim verification regardless of whether the signing key is loaded from a local file (`auth_jwt_key_file`) or a subrequest (`auth_jwt_key_request`).
-- **Time Units.** NGINX parses the argument as an `ngx_msec_t` duration supporting `ms`, `s`, `m`, `h`, `d`, `w`, `M`, and `y` units (or compound values without spaces such as `1m30s`). If no suffix is provided, seconds (`s`) are assumed.
+- **Time Units.** NGINX parses the argument in milliseconds mode (`ngx_msec_t` via `ngx_conf_set_msec_slot` / `ngx_parse_time` with `is_sec = 0`), supporting `ms`, `s`, `m`, `h`, `d`, and `w` units (or compound values without spaces such as `1m30s`). If no suffix is provided, seconds (`s`) are assumed. Because `ngx_parse_time` in milliseconds mode rejects `M` (months) and `y` (years), those units are disallowed.
 - **Directive Argument Count.** `auth_jwt_leeway` takes a single argument (`NGX_CONF_TAKE1`). Unquoted whitespace inside a compound duration (such as `auth_jwt_leeway 1m 30s;`) causes NGINX configuration parsing to fail with `invalid number of arguments in "auth_jwt_leeway" directive`.
 - **Inheritance.** In NGINX, `auth_jwt_leeway` inherits from `server` into child `location` blocks unless overridden in the `location` block (for example, by setting `auth_jwt_leeway 0s;` or another duration).
 
@@ -61,7 +61,7 @@ server {
 
 | Field | Type | Default | Validation |
 | --- | --- | --- | --- |
-| `leeway` | string | empty (NGINX default `0s`) | Optional. 1 to 32 characters matching NGINX time format (`ms`, `s`, `m`, `h`, `d`, `w`, `M`, `y`), with no whitespace, quotes, or NGINX special characters. |
+| `leeway` | string | empty (NGINX default `0s`) | Optional. 1 to 32 characters matching NGINX milliseconds-mode time format (`ms`, `s`, `m`, `h`, `d`, `w`; up to 9 digits per unit; `M` and `y` disallowed), with no whitespace, quotes, or NGINX special characters. |
 
 When `leeway` is set on a valid JWT Policy:
 
@@ -149,7 +149,7 @@ Each scenario below maps to a test case. Because `auth_jwt_leeway` is a direct d
 ### Validation and Admission
 
 - **Valid NGINX time strings accepted** *(unit)*: `"0s"`, `"500ms"`, `"5s"`, `"30s"`, `"1m"`, `"1m30s"`, `"2h"`, `"1d"`, and bare integer seconds `"10"` pass both CRD schema validation and `ValidatePolicy`.
-- **Invalid time strings rejected** *(unit)*: `"-5s"`, `"1.5s"`, `"10ns"`, `"abc"`, `"1m 30s"` (contains space), and strings longer than 32 characters are rejected by the CRD schema and `ValidatePolicy` on `spec.jwt.leeway`.
+- **Invalid time strings rejected** *(unit)*: `"-5s"`, `"1.5s"`, `"10ns"`, `"abc"`, `"1m 30s"` (contains space), unsupported milliseconds-mode units (`"1y"`, `"1M"`, `"1y500ms"`), per-component 9-digit overflow (`"1000000000s"` — parity check between CRD schema and Go validation), and strings longer than 32 characters are rejected by both the CRD schema and `ValidatePolicy` on `spec.jwt.leeway`.
 - **No configuration injection** *(unit)*: payloads containing `;`, `{`, `}`, `\n`, `\r`, `"`, `'`, `$`, or backticks (such as `"5s; auth_jwt off"`) are rejected by both the CRD schema and `ValidatePolicy`.
 - **NGINX OSS rejection unchanged** *(unit, guard)*: `ValidatePolicy` with `IsPlus: false` rejects the Policy at `spec.jwt`.
 
@@ -185,24 +185,29 @@ The controller (`internal/k8s/`) needs no changes. The field references no new S
 | Package | Change |
 | --- | --- |
 | `pkg/apis/configuration/v1` | Add `Leeway string` (`json:"leeway,omitempty"`) with kubebuilder markers to `JWTAuth`. Regenerate DeepCopy, apply configurations, CRD YAML, and CRD docs. |
-| `pkg/apis/configuration/validation` | Validate `jwt.Leeway` in `validateJWT()` using `ContainsWhitespaceOrQuotes()` and `validateTime()`. |
+| `pkg/apis/configuration/validation` | Validate `jwt.Leeway` in `validateJWT()` via a dedicated `validateJWTLeeway()` check enforcing `ContainsWhitespaceOrQuotes()`, `len <= 32`, and a compiled milliseconds-mode regex matching the CRD pattern (`w`, `d`, `h`, `m`, `s`, `ms` only; `\d{1,9}` per component). |
 | `internal/configs/version2` | Add `Leeway string` to `JWTAuth`. |
 | `internal/configs` | Populate `Leeway: jwtAuth.Leeway` in both `Secret` and `JwksURI` branches of `addJWTAuthConfig()`. |
 
 ### Rendering Rules
 
-- In `internal/configs/version2/nginx-plus.virtualserver.tmpl`, both the `server`-level `{{- with $s.JWTAuth }}` block and the `location`-level `{{- with $l.JWTAuth }}` block render `auth_jwt_leeway` immediately after `auth_jwt` and outside `{{- if .JwksURI.JwksHost }}`:
+- In `internal/configs/version2/nginx-plus.virtualserver.tmpl`, both `server`-level and `location`-level JWT directives are rendered through the shared `{{- define "jwtAuth" }}` template helper (invoked via `{{- template "jwtAuth" (jwtAuthBlock ... ) }}`). Add `auth_jwt_leeway` inside the helper's `{{- with .Auth }}` block immediately after `auth_jwt`, preserving `{{ $.Indent }}` and the existing key-source and authorization rendering:
 
   ```nginx
-  {{- with $s.JWTAuth }}
-  auth_jwt "{{ .Realm }}"{{ if .Token }} token={{ .Token }}{{ end }};
+  {{- define "jwtAuth" }}
+  {{- with .Auth }}
+  {{ $.Indent }}auth_jwt "{{ .Realm }}"{{ if .Token }} token={{ .Token }}{{ end }};
   {{- if .Leeway }}
-  auth_jwt_leeway {{ .Leeway }};
+  {{ $.Indent }}auth_jwt_leeway {{ .Leeway }};
   {{- end }}
-  {{ if .Secret}}auth_jwt_key_file {{ .Secret }};{{ end }}
+  {{ $.Indent }}{{ if .Secret}}auth_jwt_key_file {{ .Secret }};{{ end }}
   {{- if .JwksURI.JwksHost }}
-  {{ if .KeyCache }}auth_jwt_key_cache {{ .KeyCache }};{{ end }}
-  auth_jwt_key_request /_jwks_uri_server_{{ .Key }};
+  {{ $.Indent }}{{ if .KeyCache }}auth_jwt_key_cache {{ .KeyCache }}{{ if .RefreshOnMiss }} refresh_on_miss{{ end }};{{ end }}
+  {{ $.Indent }}auth_jwt_key_request /_jwks_uri_server_{{ .Key }};
+  {{- end }}
+  {{- if .RequireVariable }}
+  {{ $.Indent }}auth_jwt_require {{ .RequireVariable }} error={{ .RequireErrorCode }};
+  {{- end }}
   {{- end }}
   {{- end }}
   ```
@@ -334,19 +339,19 @@ server {
 
 - **Bounded Clock-Skew Window.** `auth_jwt_leeway` only relaxes `exp` and `nbf` timestamp comparisons by the configured duration; cryptographic signature verification (`auth_jwt_key_file` / `auth_jwt_key_request`) is never bypassed.
 - **Opt-In Only.** When `leeway` is omitted, NGINX's strict `0s` default remains in effect.
-- **No Configuration Injection or Argument Splitting.** Because `validateTime()` relies on `timeRegexp` which permits `\s*` between time units, checking `ContainsWhitespaceOrQuotes()` and enforcing a whitespace-free CRD regex prevents a value like `"1m 30s"` or `"5s\n..."` from splitting into multiple tokens or injecting directives in `nginx.conf`.
-- **No Integer Overflow at Reload.** Bounding each unit to at most 9 digits (`\d{1,9}`) and total length to 32 characters prevents overflowing `ngx_parse_time` during NGINX reload.
+- **No Configuration Injection or Argument Splitting.** Rather than relying on `configs.ParseTime()` (which permits `\s*` between units, unrestricted `\d+`, and `y`/`M` units), both the CRD schema regex and NIC's `validateJWTLeeway()` enforce a whitespace-free milliseconds-mode pattern plus `ContainsWhitespaceOrQuotes()`, preventing values like `"1m 30s"` or `"5s\n..."` from splitting into multiple tokens or injecting directives in `nginx.conf`.
+- **No Integer Overflow or Unsupported Units at Reload.** Restricting units to NGINX milliseconds mode (`w`, `d`, `h`, `m`, `s`, `ms` — rejecting `y` and `M`), bounding each unit to at most 9 digits (`\d{1,9}`), and bounding total length to 32 characters in both CRD and Go validation prevents `ngx_parse_time` rejections or overflows during NGINX reload.
 - **No New Privileges.** The field references no Secrets or Services, requires no RBAC changes, and works with `-enable-snippets=false`.
 
 ### Input Validation
 
-Each rule is checked twice, by the CRD schema and by NIC Go validation:
+Each rule is checked twice with identical constraints, by the CRD schema and by NIC Go validation:
 
 | Rule | CRD schema | NIC validation |
 | --- | --- | --- |
-| Valid NGINX time units (`y`, `M`, `w`, `d`, `h`, `m`, `s`, `ms`) | `pattern`: `^(\d{1,9}y)?(\d{1,9}M)?(\d{1,9}w)?(\d{1,9}d)?(\d{1,9}h)?(\d{1,9}m)?(\d{1,9}s?)?(\d{1,9}ms)?$` | `validateTime()` (`configs.ParseTime()`) |
-| At most 32 characters | `maxLength: 32` | `validateTime()` + length bound |
-| No whitespace, quotes, or NGINX special characters (`;`, `{`, `}`, `$`, `\n`) | Implied by `pattern` | `ContainsWhitespaceOrQuotes()` |
+| Valid NGINX milliseconds-mode time units (`w`, `d`, `h`, `m`, `s`, `ms`; up to 9 digits per unit; rejects `y` and `M`) | `pattern`: `^(\d{1,9}w)?(\d{1,9}d)?(\d{1,9}h)?(\d{1,9}m)?(\d{1,9}s?)?(\d{1,9}ms)?$` | `validateJWTLeeway()` matching the same compiled regex |
+| At most 32 characters | `maxLength: 32` | `len(jwt.Leeway) <= 32` in `validateJWTLeeway()` |
+| No whitespace, quotes, or NGINX special characters (`;`, `{`, `}`, `$`, `\n`) | Implied by `pattern` | `ContainsWhitespaceOrQuotes()` + regex match |
 
 ### Downgrade
 
