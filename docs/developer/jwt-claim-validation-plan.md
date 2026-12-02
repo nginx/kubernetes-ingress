@@ -26,7 +26,7 @@ NIC deviates from NGF in these places, each covering a requirement from [#6829](
 **References:**
 
 - Issue: [#11174](https://github.com/nginx/kubernetes-ingress/issues/11174) (parent: [#6829](https://github.com/nginx/kubernetes-ingress/issues/6829))
-- Companion: [#11175](https://github.com/nginx/kubernetes-ingress/issues/11175) match routing on `$jwt_` variables, plan [`jwt-variable-match-plan.md`](jwt-variable-match-plan.md) on branch `feat/jwt-variable-match`. See [Interaction with #11175](#interaction-with-11175-match-routing).
+- Companion: [#11175](https://github.com/nginx/kubernetes-ingress/issues/11175) match routing on `$jwt_` variables, design [`jwt-claim-routing-high-level-design.md`](jwt-claim-routing-high-level-design.md) on branch `feat/jwt-variable-match`. See [Interaction with #11175](#interaction-with-11175-match-routing).
 - User requests: [discussion #4417](https://github.com/nginx/kubernetes-ingress/discussions/4417), [discussion #10371](https://github.com/nginx/kubernetes-ingress/discussions/10371)
 - NGF Documentation: [JWT Claim Validation](https://docs.nginx.com/nginx-gateway-fabric/traffic-security/jwt-claim-validation/#understanding-the-configuration)
 - NGINX Plus: [`ngx_http_auth_jwt_module`](https://nginx.org/en/docs/http/ngx_http_auth_jwt_module.html), [`ngx_http_map_module`](https://nginx.org/en/docs/http/ngx_http_map_module.html)
@@ -260,7 +260,7 @@ Uses `ngx_http_auth_jwt_module` and `ngx_http_map_module`. NGINX Plus only.
 
 - `auth_jwt_claim_set $<claim_var> <segment> ...;` with `.` split into segments (`user_details.level` → `user_details level`).
 - Reuse `generateAuthJwtClaimSetVariable` / `generateAuthJwtClaimSetClaim` (`internal/configs/policy.go`) so claims shared with `RateLimit` on the same parent are deduplicated by `removeDuplicateAuthJWTClaimSets` (`internal/configs/virtualserver.go`). The generator lives in `internal/configs/jwt_authorization.go`.
-- Claim variables are shared by every feature that reads JWT claims on the same parent VirtualServer: rate limiting (`spec.rateLimit.condition.jwt`), this authorization feature, and `$jwt_custom_<path>` match routing ([#11175](jwt-variable-match-plan.md)). VirtualServerRoute policies and matches also use the parent VS (`internal/configs/virtualserver.go`, `policyOwnerDetails` with `parentType: "vs"`), so all three resolve to the same variable for the same claim.
+- Claim variables are shared by every feature that reads JWT claims on the same parent VirtualServer: rate limiting (`spec.rateLimit.condition.jwt`), this authorization feature, and `jwtClaim` match routing ([#11175](jwt-claim-routing-high-level-design.md)). VirtualServerRoute policies and matches also use the parent VS (`internal/configs/virtualserver.go`, `policyOwnerDetails` with `parentType: "vs"`), so all three resolve to the same variable for the same claim.
 - **Collision fix required:** `generateAuthJwtClaimSetVariable` maps `.` and `-` to `_`, so `a.b`, `a-b` and `a_b` produce the same variable. `removeDuplicateAuthJWTClaimSets` dedupes by variable and silently keeps the first claim path, so the second check reads the wrong claim. This is latent today for rate limiting, where it only picks the wrong rate-limit bucket. Once claims gate authorization it becomes an authorization bypass. **Rate limiting keeps its existing behaviour:** a collision between two rate-limit policies is still accepted, still silent, and the first claim path is still the one extracted. Only authorization is protected.
   - **Compare variable names case-insensitively.** NGINX lowercases variable names when it registers them, so `Role` and `role` become one variable even though JWT claim names are case-sensitive. The collision key is `strings.ToLower(Variable)`, in both the Go check and the within-policy check below.
   - **Primary check (config generation):** a `jwtClaimRegistry` records which claim path owns each variable, and whether an authorization policy owns it. It is checked **while policies are generated**, not in `removeDuplicateAuthJWTClaimSets`, because that function runs after every policy is built, has no resource to reject, and returns only a slice. The outcome depends on who is affected:
@@ -313,7 +313,7 @@ One map per claim check. All value matches compile to a **single case-sensitive 
 - Emit it in exactly the blocks where that policy's own `auth_jwt` is emitted:
   - `server` (spec-level policy);
   - proxied `location` (route/subroute-level policy);
-  - the routing entry location (`InternalRedirectLocation`) of a route whose match conditions reference `$jwt_*` ([#11175](jwt-variable-match-plan.md)). Under the required [validate-then-route](#required-validate-then-route) design this is **where claims are checked before a route is chosen**. A failing token gets `401`/`errorCode` here and never reaches the routing decision.
+  - the routing entry location (`InternalRedirectLocation`) of a route whose match conditions reference `$jwt_*` ([#11175](jwt-claim-routing-high-level-design.md)). Under the required [validate-then-route](#required-validate-then-route) design this is **where claims are checked before a route is chosen**. A failing token gets `401`/`errorCode` here and never reaches the routing decision.
   - For entry locations that still use `rewrite ... last` (routes whose matches don't reference `$jwt_*`, and `splits`), the access phase never runs, so `auth_jwt`/`auth_jwt_require` there would have no effect. Neither is emitted for those routes.
 - **Single template definition:** move the JWT directive block (`auth_jwt`, `auth_jwt_key_file`, `auth_jwt_key_cache`, `auth_jwt_key_request`, `auth_jwt_require`) into one `{{ define }}` in `nginx-plus.virtualserver.tmpl`, and call it at all three sites. Today the block is copied at `server` and `location` level, and #11175 would add a third copy. One definition keeps the pairing in the template structure itself, not in reviewers' heads.
 - `auth_jwt_require` is inherited from `server` to `location` and has **no `off` value**. Locations that run `auth_jwt` with their own settings would silently inherit a server-level requirement, so the design must reset it explicitly:
@@ -332,7 +332,7 @@ One map per claim check. All value matches compile to a **single case-sensitive 
   3. Add the fallback `Host` only if neither the route nor a policy set `Host`.
   4. Leave the template's default-header checks as they are; they now see policy headers because those are in `$l.ProxySetHeaders`.
 
-  [#11175](jwt-variable-match-plan.md) makes route/policy overlap likely, since `${jwt_claim_<name>}` becomes valid in `requestHeaders`. The merge applies to both HTTP and gRPC (`$proxyOrGRPC`), and to server-level policies inherited by locations.
+  [#11175](jwt-claim-routing-high-level-design.md) makes route/policy overlap likely, since `${jwt_claim_<name>}` becomes valid in `requestHeaders`. The merge applies to both HTTP and gRPC (`$proxyOrGRPC`), and to server-level policies inherited by locations.
 - Document collisions with OIDC's `username` header.
 - **Headers are sent only where their policy's checks run.** `auth_jwt` is inherited, so a route without its own JWT policy sends the spec policy's headers. Where the spec's checks do not run, the spec's header names are kept with an empty value, which makes `proxy_set_header` drop any copy the client sent. This covers a route with legacy OIDC (`auth_jwt "" token=$session_jwt` validates the ID token, whose claim may come from another issuer and was never checked against the rules), including OIDC inherited from the spec, a route with its own JWT policy, with or without `authorization`, and VSR subroutes. A header NIC sets itself is never blanked, because an empty entry would suppress NIC's default and the backend would lose it: `Host` and `X-Real-IP` always, and `X-Forwarded-For/Host/Port/Proto` unless `DisableForwardedHeaders` is on (then NIC sets no default, so they are blanked like any other). A header the route's own policy also sets is forwarded as that policy defines it, and route `requestHeaders` still win. Native `auth_oidc` locations inherit the server's `auth_jwt`, so they keep forwarding.
 - Under `rules[].require: Any`, a forwarded header carries the claim's value even when that particular check failed. Document this.
@@ -364,7 +364,7 @@ All `-` become `_`. If the policy were left out, two routes with different JWT p
 | Fail closed on key-service failure | Existing `auth_jwt` behaviour; E2E test added in Phase 5 |
 | Invalid config rejected without replacing last valid config | **Existing config-safety behaviour, not new in this plan.** Admission (CRD/CEL) rejects invalid policies before the controller sees them; Phase 2 adds validation. NGINX rejecting the generated config at reload is covered by `-enable-config-safety`, which validates before reload and rolls back (opt-in, off by default). A policy the controller itself rejects fails closed: its routes return `500`, as for every policy type. Last-known-good for controller-rejected policies is not provided and is out of scope. |
 | Logs/metrics distinguish authN / authZ / key retrieval | Partial: `401` vs `403` distinguishes authN from authZ in access logs. The rest is deferred. |
-| Validated claims in VS/VSR match conditions | Deferred → [#11175](https://github.com/nginx/kubernetes-ingress/issues/11175), plan: [`jwt-variable-match-plan.md`](jwt-variable-match-plan.md) (branch `feat/jwt-variable-match`). **#6829 is only met if #11175 adopts [validate-then-route](#required-validate-then-route).** The current #11175 plan evaluates matches in the REWRITE phase, before `auth_jwt`. |
+| Validated claims in VS/VSR match conditions | Deferred → [#11175](https://github.com/nginx/kubernetes-ingress/issues/11175), design: [`jwt-claim-routing-high-level-design.md`](jwt-claim-routing-high-level-design.md) (branch `feat/jwt-variable-match`). **#6829 is only met if #11175 adopts [validate-then-route](#required-validate-then-route).** The current #11175 plan evaluates matches in the REWRITE phase, before `auth_jwt`. |
 | Claims never trusted before JWT validation succeeds | Covered for authorization (claims are only read in the ACCESS phase, after `auth_jwt`). For routing, depends on #11175 adopting [validate-then-route](#required-validate-then-route). |
 | JWT policy on `kind: Ingress` (prerequisite) | Deferred → [#10660](https://github.com/nginx/kubernetes-ingress/issues/10660). This plan changes `version2` (VirtualServer) only. |
 | Only authenticated claims affect rate-limit counters | **Partial, via #11175.** On routes that match on `$jwt_*`, validate-then-route means `limit_req` in the target location only sees tokens that already passed `auth_jwt`. That is the two-hop workaround from [discussion #10371](https://github.com/nginx/kubernetes-ingress/discussions/10371), generated automatically. All other JWT-protected routes still need a new issue: `limit_req` runs in PREACCESS, before `auth_jwt` in the same location. |
@@ -378,7 +378,7 @@ The two features are designed to be used together. Shared pieces:
 
 | Concern | Owner | Notes |
 |---|---|---|
-| Claim-path syntax and validation | Shared `validateJWTClaimPath` (Phase 2) | Used by `claims[].name` and `$jwt_custom_<path>`. Without it, `user-details.level` would pass in a Policy but be rejected in a match condition. Rate limiting keeps its broader rule for now (follow-up issue). |
+| Claim-path syntax and validation | Shared `validateJWTClaimPath` (Phase 2) | Used by `claims[].name` and `jwtClaim`. Without it, `user-details.level` would pass in a Policy but be rejected in a match condition. Rate limiting keeps its broader rule for now (follow-up issue). |
 | `auth_jwt_claim_set` variables and dedup | `removeDuplicateAuthJWTClaimSets` | One variable per (parent VS, claim). Collision detection lives here ([§1](#1-claim-extraction-http-context)). |
 | JWT directive block | Shared template `define` | Rendered at `server`, `location`, and the validate-then-route entry location ([§4](#4-enforcement-server--location-context)). |
 | Order of validation and routing | #11175, required by this plan | [Validate-then-route](#required-validate-then-route). |
@@ -397,19 +397,21 @@ The stricter authorization semantics do **not** make routing safe as an access b
 
 #### Required: validate-then-route
 
+> **Update:** #11175 adopted this, routing with `internal_redirect` (NGINX Plus) instead of `try_files`. See [`jwt-claim-routing-high-level-design.md`](jwt-claim-routing-high-level-design.md).
+
 #6829 requires that *"a validated claim can be used in a route match condition"* and that *"claims are never trusted before JWT validation succeeds"*. It lists *"routing based on unvalidated JWT data"* as out of scope.
 
 **The current #11175 plan does not meet this.** Its entry location jumps with `rewrite ^ $vs_..._matches_N last;` (`nginx-plus.virtualserver.tmpl`, `InternalRedirectLocations`). That evaluates the match map, and therefore the `$jwt_*` claims, in the REWRITE phase. `auth_jwt` only runs later, in the ACCESS phase of the target location ([phase order](https://nginx.org/en/docs/dev/development_guide.html#http_phases)):
 
 ```text
 SERVER_REWRITE → FIND_CONFIG → REWRITE → POST_REWRITE → PREACCESS → ACCESS → POST_ACCESS → PRECONTENT → CONTENT
-                               rewrite                  limit_req    auth_jwt               try_files
+                               rewrite                  limit_req    auth_jwt
 ```
 
 | Step | Current #11175 | Required |
 |---|---|---|
 | `auth_jwt` + `auth_jwt_require` | target location, ACCESS | **entry location, ACCESS** |
-| Match map evaluated, route chosen | entry location, REWRITE: **unverified** | entry location, PRECONTENT: **verified** |
+| Match map evaluated, route chosen | entry location, REWRITE: **unverified** | entry location, after ACCESS: **verified** |
 | `limit_req` | target location, PREACCESS: unverified | target location, PREACCESS: verified |
 | `auth_jwt` + `auth_jwt_require` (again) | — | target location, ACCESS (defence in depth) |
 
@@ -419,14 +421,13 @@ The outcome is safe either way. Every match target runs ACCESS before it can res
 - depends on `$jwt_*` variables being populated before ACCESS. That is unverified for JWS, and not possible for JWE: claims of encrypted tokens are only available after decryption in ACCESS;
 - lets forged tokens increment the target route's `limit_req` counters (discussion #10371).
 
-**Required change in #11175:** when any match condition on a route references `$jwt_*`, the entry location validates first and routes in PRECONTENT using `try_files`. The last parameter of `try_files` is an internal redirect to a URI, which can contain variables, so the existing match map is reused unchanged:
+**Required change in #11175:** when any match condition on a route references a JWT claim or header, the entry location validates first and then routes with `internal_redirect`, which redirects after the access checks. Its URI can contain variables, so the existing match map is reused unchanged:
 
 ```nginx
 location /coffee {
     {{ template "jwtAuth" ... }}            # auth_jwt, key directives, auth_jwt_require ... error=<code>
     client_max_body_size 0;
-    root /dev/null;                         # guarantees the probe path cannot exist
-    try_files /nic-route $vs_default_cafe_matches_0;
+    internal_redirect $vs_default_cafe_matches_0$is_args$args;
 }
 ```
 
@@ -434,19 +435,19 @@ Requirements on #11175 that this plan depends on:
 
 | # | Requirement |
 |---|---|
-| R1 | Use `try_files` (PRECONTENT) instead of `rewrite ... last` (REWRITE) **only** for routes whose match conditions reference `$jwt_*`. All other `matches` and every `splits` route keep `rewrite`, so existing configs and snapshots do not change. One flag on `InternalRedirectLocation`. |
+| R1 | Use `internal_redirect` (after the access checks) instead of `rewrite ... last` (REWRITE) **only** for routes whose match conditions reference `$jwt_*`. All other `matches` and every `splits` route keep `rewrite`, so existing configs and snapshots do not change. One flag on `InternalRedirectLocation`. |
 | R2 | The entry location renders the shared JWT block for route/subroute-level policies, including `auth_jwt_require`. Spec-level policies are inherited from `server`. |
 | R3 | Reject (config-generation warning, resource invalid) a VS/VSR whose match conditions reference `$jwt_*` when no JWT policy applies to that route at spec or route level. Otherwise nothing ever validates the token. |
 | R4 | Render the route's `errorPages` for `401` and for `errorCode` in the entry location, because authentication and authorization failures now happen there. |
 | R5 | Keep `auth_jwt`/`auth_jwt_require` in the target locations as defence in depth. Cost: one extra signature verification per request (keys come from `auth_jwt_key_cache`, so no extra JWKS fetches). Revisit only if profiling shows it matters. |
-| R6 | The `try_files` probe path must never exist. `root /dev/null;` makes `/dev/null/nic-route` fail with `ENOTDIR`. Cost: one `stat` per request. |
+| R6 | Removed: `internal_redirect` needs no `try_files` probe. |
 
 Rejected alternatives:
 
 | Option | Why not |
 |---|---|
 | `proxy_pass http://$upstream_from_claim` | Only switches the upstream. Match actions can be `return`/`redirect` or carry different proxy settings. |
-| A content-phase proxy to `nginx418Server` with `error_page 418 = $vs_..._matches_N;` (in-tree pattern) | Works, but adds a proxied hop over a Unix socket per request. `try_files` costs a `stat`. |
+| A content-phase proxy to `nginx418Server` with `error_page 418 = $vs_..._matches_N;` (in-tree pattern) | Works, but adds a proxied hop over a Unix socket per request. |
 | `auth_request` / `js_set` verifying the JWT | `auth_request` also runs in ACCESS, after `rewrite`. `js_set` reimplements `auth_jwt`. |
 
 Until #11175 adopts this, the security guidance (Phase 6) must state that routing on `$jwt_*` uses unverified claims, and that authentication and authorization are still enforced before any response.
@@ -463,10 +464,10 @@ These must be confirmed against a running NGINX Plus in Phase 4 before the desig
    Quote and backslash handling: a value containing `"` or `\` (`Exact`, `Contains` and `Regex`) survives the two-step build in [Claim maps](#2-claim-maps-http-context) and matches the intended token at runtime. Also run every `Regex` example in this document through `nginx -t`.
 4. `auth_jwt_require` set at server level does not gate OIDC (via `$jwt_authz_none`), ACME or JWKS locations, and a route-level JWT policy without `authorization` is not gated by the server-level one.
 5. `error=403` is returned on claim failure and `401` on signature failure.
-6. **Joint tests with #11175 (validate-then-route):** a route-level JWT Policy with `authorization`, plus a `$jwt_custom_<path>` match condition on the same route.
+6. **Joint tests with #11175 (validate-then-route):** a route-level JWT Policy with `authorization`, plus a `jwtClaim` match condition on the same route.
    - A token that would select the match route but fails a claim check gets `403` from the **entry** location. The match map is never evaluated (debug log), and no upstream receives anything. Repeat with a `return` and a `redirect` match target.
    - A forged/invalid signature gets `401` from the entry location.
-   - `try_files` with a variable fallback reaches the regex-matched internal locations, and the query string is preserved as it is with `rewrite ... last`.
+   - `internal_redirect` with a variable URI reaches the regex-matched internal locations, and the query string is preserved as it is with `rewrite ... last`.
    - `$jwt_*` and `auth_jwt_claim_set` variables are populated in PRECONTENT for JWS **and** JWE tokens.
    - Route `errorPages` for `401`/`403` are served from the entry location.
    - **Discussion #10371 regression:** `limit_req` keyed on a claim in the target location does not count requests rejected by `auth_jwt` in the entry location.
@@ -497,7 +498,7 @@ These must be confirmed against a running NGINX Plus in Phase 4 before the desig
 3. **`pkg/apis/configuration/validation/policy.go`:** in `validateJWT`, call `validateJWTAuthorization` when `jwt.Authorization != nil`:
    - `errorCode` ∈ {401, 403}; `require` ∈ {Any, All}; rule/claim/value counts.
    - `name`: validated by a new shared `validateJWTClaimPath(path string, fieldPath *field.Path) field.ErrorList`. Rule: split on `.`; every segment must be non-empty, match `[a-zA-Z0-9_-]+`, pass `validation2.ValidateDirectiveToken`, and contain no `$`. `-` is allowed, matching existing rate-limit behaviour; the `-`/`_` variable collision is handled at generation time (Configuration Design §1).
-     - [#11175](jwt-variable-match-plan.md) should validate `$jwt_custom_<path>` with the same helper, instead of `isValidSpecialHeaderLikeVariable` (which rejects `-`).
+     - [#11175](jwt-claim-routing-high-level-design.md) should validate `jwtClaim` with the same helper, instead of `isValidSpecialHeaderLikeVariable` (which rejects `-`).
      - **Rate limiting is not switched in this PR.** `validateRateLimitJWTCondition` accepts any `ValidateDirectiveToken` segment (`internal/validation/nginx.go`), which includes `:`, `/` and `@`. Those characters end up in the generated `$jwt_..._<claim>` variable name, which is likely not a valid NGINX variable. Moving rate limiting to the shared rule is stricter and therefore potentially breaking. Open a follow-up issue to confirm whether such claims ever produced a working config, and to adopt the shared rule.
      - Until then, a rate-limit claim that only rate limiting accepts cannot be reused in authorization or routing. Document this.
    - Claim-variable collision check within the policy (early check; the cross-resource check is in Phase 3).
@@ -518,7 +519,7 @@ These must be confirmed against a running NGINX Plus in Phase 4 before the desig
    - Append JWT claim sets and maps to `authJWTClaimSets` / `maps` for spec, route and subroute policies.
    - Detect colliding claims while generating policies, through the `jwtClaimRegistry` (case-folded with `strings.ToLower`), as described in Configuration Design §1: reject an authorization policy that collides, only warn for a rate limit that collides with an authorization claim, and leave rate-limit-only collisions exactly as they were. Append authorization claim sets before rate-limit claim sets. `removeDuplicateAuthJWTClaimSets` is unchanged.
    - Merge policy `proxySetHeader` entries in `generateProxySetHeaders`. A route inherits the spec-level JWT policy's headers unless it has a JWT policy of its own, as `auth_jwt` does. All proxied locations are covered: plain routes, splits, matches and matches with nested splits, for VirtualServer routes and VSR subroutes. The headers reach the generators through an explicit `policyHeaders` parameter. ACME challenge locations pass `nil`, because they carry no policies by design.
-   - **Merge note:** [#11175](jwt-variable-match-plan.md) appends `cfg.AuthJWTClaimSets` at the same three call sites. Whichever PR lands second rebases.
+   - **Merge note:** [#11175](jwt-claim-routing-high-level-design.md) appends `cfg.AuthJWTClaimSets` at the same three call sites. Whichever PR lands second rebases.
 4. **Tests:** `internal/configs/policy_test.go`: a table covering the 4 match types × `negate`, each against a missing, empty, matching and non-matching claim value; `require` `Any`/`All` at both levels; naming with a policy shared by two parents; collision detection within a policy; header merge precedence (explicit route > policy > NIC defaults) for `Host`, `X-Real-IP`, `X-Forwarded-For`; rendered map keys for values containing `"` and `\` (no unescaped quote in the output). The built pattern (before escaping) for `Exact` ends in `\z`, and for `Contains` its closing group is `([ ,]|\z)`; the rendered token holds the same text with each backslash doubled. `internal/configs/virtualserver_jwt_authorization_test.go` (the plan's `virtualserver_test.go` is split across several files): spec, route and VSR wiring; collisions across resources (Policy claim `a_b` vs rate-limit `a.b`, and vs `$jwt_custom_a.b` once #11175 lands).
 
 ### Phase 4: Templates & Snapshots
@@ -532,7 +533,7 @@ These must be confirmed against a running NGINX Plus in Phase 4 before the desig
    - negative fixtures: server-level JWT authorization combined with an OIDC location (reset emitted), an ACME-challenge location, and a JWKS location;
    - mixed policies: server-level JWT policy with `authorization` plus a route-level JWT policy without it (reset emitted, route is not gated by the server's authorization), and the reverse (route-level `authorization` only). Repeat both for the validate-then-route entry location once #11175 lands;
    - header precedence, for HTTP and gRPC: `proxySetHeader` and `requestHeaders` setting the same name (the policy header is absent); a policy `Host` with no route `Host` (the policy value is emitted, no fallback `Host`); a policy `X-Real-IP` and `X-Forwarded-For` (each emitted once, no NIC default alongside);
-   - once #11175 lands: route-level authorization with `$jwt_*` matches, showing the JWT block (including `auth_jwt_require`) and `try_files` in the entry location. Also a route with non-JWT `matches` showing the entry location unchanged (`rewrite ... last`, no JWT block).
+   - once #11175 lands: route-level authorization with `$jwt_*` matches, showing the JWT block (including `auth_jwt_require`) and `internal_redirect` in the entry location. Also a route with non-JWT `matches` showing the entry location unchanged (`rewrite ... last`, no JWT block).
    - backward compatibility: an existing JWT-only policy (no `authorization`) renders with no `auth_jwt_require` line, and its existing snapshots are unchanged;
    - Run `make test-update-snaps`. An empty snapshot diff means the fixture is not exercising the new branch.
 3. Run the [Verification gates](#verification-gates) against NGINX Plus.
