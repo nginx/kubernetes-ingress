@@ -809,6 +809,9 @@ server {
         {{- if $l.OIDC }}
         auth_oidc off;
         auth_jwt "" token=$session_jwt;
+        {{- if and $s.JWTAuth $s.JWTAuth.Leeway (ne $s.JWTAuth.Leeway "0s") }}
+        auth_jwt_leeway 0s;
+        {{- end }}
         error_page 401 = @do_oidc_flow;
         auth_jwt_key_request /_jwks_uri;
         {{- $proxyOrGRPC }}_set_header username $jwt_claim_sub;
