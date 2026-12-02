@@ -1296,16 +1296,18 @@ func (cnf *Configurator) UpdateEndpoints(ingExes []*IngressEx) (Warnings, error)
 	reloadPlus := false
 	allWarnings := newWarnings()
 	var errs []error
+	wrote := false
 
-	for i, ingEx := range ingExes {
+	for _, ingEx := range ingExes {
 		_, warnings, err := cnf.addOrUpdateIngress(ingEx)
 		if err != nil {
-			if i > 0 {
+			if wrote {
 				cnf.deferReload() // an earlier resource was already written
 			}
 			errs = append(errs, fmt.Errorf("error adding or updating ingress %v/%v: %w", ingEx.Ingress.Namespace, ingEx.Ingress.Name, err))
 			continue
 		}
+		wrote = true
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
@@ -1335,17 +1337,19 @@ func (cnf *Configurator) UpdateEndpointsMergeableIngress(mergeableIngresses []*M
 	reloadPlus := false
 	allWarnings := newWarnings()
 	var errs []error
+	wrote := false
 
 	for i := range mergeableIngresses {
 		mergeableIng := mergeableIngresses[i]
 		_, warnings, err := cnf.addOrUpdateMergeableIngress(mergeableIngresses[i])
 		if err != nil {
-			if i > 0 {
+			if wrote {
 				cnf.deferReload() // an earlier resource was already written
 			}
 			errs = append(errs, fmt.Errorf("error adding or updating mergeableIngress %v/%v: %w", mergeableIngresses[i].Master.Ingress.Namespace, mergeableIngresses[i].Master.Ingress.Name, err))
 			continue
 		}
+		wrote = true
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
@@ -1384,16 +1388,18 @@ func (cnf *Configurator) UpdateEndpointsForVirtualServers(virtualServerExes []*V
 	reloadPlus := false
 	allWarnings := newWarnings()
 	var errs []error
+	wrote := false
 
-	for i, vs := range virtualServerExes {
+	for _, vs := range virtualServerExes {
 		_, warnings, _, err := cnf.addOrUpdateVirtualServer(vs)
 		if err != nil {
-			if i > 0 {
+			if wrote {
 				cnf.deferReload() // an earlier resource was already written
 			}
 			errs = append(errs, fmt.Errorf("error adding or updating VirtualServer %v/%v: %w", vs.VirtualServer.Namespace, vs.VirtualServer.Name, err))
 			continue
 		}
+		wrote = true
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
@@ -1475,17 +1481,19 @@ func (cnf *Configurator) UpdateEndpointsForTransportServers(transportServerExes 
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
 	var errs []error
+	wrote := false
 
-	for i, tsEx := range transportServerExes {
+	for _, tsEx := range transportServerExes {
 		// Ignore warnings here as no new warnings should appear when updating Endpoints for TransportServers
 		_, _, err := cnf.addOrUpdateTransportServer(tsEx)
 		if err != nil {
-			if i > 0 {
+			if wrote {
 				cnf.deferReload() // an earlier resource was already written
 			}
 			errs = append(errs, fmt.Errorf("error adding or updating TransportServer %v/%v: %w", tsEx.TransportServer.Namespace, tsEx.TransportServer.Name, err))
 			continue
 		}
+		wrote = true
 		if cnf.isPlus {
 			err := cnf.updatePlusEndpointsForTransportServer(tsEx)
 			if err != nil {
