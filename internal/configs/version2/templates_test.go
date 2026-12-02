@@ -5057,6 +5057,32 @@ func TestVirtualServerForNginxPlusDisablesInheritedOIDCNative(t *testing.T) {
 	}
 }
 
+func TestVirtualServerForNginxPlusResetsInheritedJWTLeewayOnOIDC(t *testing.T) {
+	t.Parallel()
+	executor := newTmplExecutorNGINXPlus(t)
+	cfg := VirtualServerConfig{
+		Server: Server{
+			JWTAuth: &JWTAuth{
+				Realm:  "server api",
+				Secret: "jwk-secret",
+				Leeway: "30s",
+			},
+			OIDC: &OIDC{},
+			Locations: []Location{{
+				Path:      "/njs",
+				ProxyPass: "http://test-upstream",
+				OIDC:      true,
+			}},
+		},
+	}
+	data, err := executor.ExecuteVirtualServerTemplate(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := locationBlock(t, string(data), `"/njs"`)
+	assertCount(t, block, "auth_jwt_leeway 0s;", 1)
+}
+
 // virtualServerCfgProxyHTTPVersion exercises every rendering branch of proxy_http_version in
 // one server: unset (directive omitted), 1.0 ("Connection: close" only, even with keepalive),
 // 1.1, 2 (hop-by-hop headers and the $default_connection_header variable suppressed) and a
