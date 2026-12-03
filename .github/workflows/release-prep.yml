@@ -58,6 +58,8 @@ jobs:
       go_path: ${{ steps.vars.outputs.go_path }}
       go_proxy: ${{ steps.vars.outputs.go_proxy }}
       go_code_md5: ${{ steps.vars.outputs.go_code_md5 }}
+      # Exact commit that go_code_md5 was computed from; later checkouts pin to it so a push to the release branch mid-run cannot change the tree.
+      sha: ${{ steps.vars.outputs.sha }}
       docker_md5: ${{ steps.vars.outputs.docker_md5 }}
       image_matrix_oss: ${{ steps.vars.outputs.image_matrix_oss }}
       image_matrix_plus: ${{ steps.vars.outputs.image_matrix_plus }}
@@ -89,6 +91,7 @@ jobs:
           echo "image_matrix_nap=$(cat .github/data/matrix-images-nap.json | jq -c)" >> $GITHUB_OUTPUT
           ./.github/scripts/variables.sh docker_md5 >> $GITHUB_OUTPUT
           ./.github/scripts/variables.sh go_code_md5 >> $GITHUB_OUTPUT
+          echo "sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
           date=$(date "+%Y%m%d")
           echo "date=${date}" >> $GITHUB_OUTPUT
           k8s_version=$(grep "^K8S_CLUSTER_VERSION" tests/Makefile | cut -d '?' -f 2 | tr -d ' =')
@@ -119,7 +122,7 @@ jobs:
       pkg-src-plus: ${{ vars.PLUS_REPO }}
       pkg-src-waf: ${{ vars.WAF_REPO }}
       pkg-src-dos: ${{ vars.DOS_REPO }}
-      branch: ${{ inputs.release_branch }}
+      branch: ${{ needs.variables.outputs.sha }}
       tag: ${{ needs.variables.outputs.source_tag }}
       go-md5: ${{ needs.variables.outputs.go_code_md5 }}
       docker-md5: ${{ needs.variables.outputs.docker_md5 }}
@@ -251,7 +254,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_branch }}
+          ref: ${{ needs.variables.outputs.sha }}
 
       - name: Fetch Binary Artifacts from Cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -62,6 +62,7 @@ jobs:
       short_tag: ${{ steps.vars.outputs.short_tag }}
       chart_version: ${{ steps.vars.outputs.chart_version }}
       date: ${{ steps.vars.outputs.date }}
+      release_tags: ${{ steps.vars.outputs.release_tags }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,6 +85,8 @@ jobs:
           fi
           date=$(date "+%Y%m%d")
           echo "date=${date}" >> $GITHUB_OUTPUT
+          # Run this workflow's own copy: older release branches predate release_tags.
+          bash <(git show "${GITHUB_SHA}:.github/scripts/variables.sh") release_tags "${tag}" "${date}" >> $GITHUB_OUTPUT
           cat $GITHUB_OUTPUT
 
   release-oss:
@@ -94,11 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag:
-          - "${{ inputs.nic_version }}"
-          - "${{ needs.variables.outputs.short_tag }}"
-          - "${{ inputs.nic_version }}-${{ needs.variables.outputs.date }}"
-          - "latest"
+        tag: ${{ fromJSON(needs.variables.outputs.release_tags) }}
     with:
       gcr_release_registry: true
       ecr_public_registry: true
@@ -121,12 +120,16 @@ jobs:
     name: Release Docker Plus
     needs: [variables]
     uses: ./.github/workflows/plus-release.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.variables.outputs.release_tags) }}
     with:
       gcr_release_registry: true
       nginx_registry: true
       source_registry: ${{ inputs.source_registry }}
       source_tag: ${{ inputs.nic_version }}
-      target_tag: ${{ inputs.nic_version }}
+      target_tag: ${{ matrix.tag }}
       branch: ${{ inputs.release_branch }}
       dry_run: ${{ inputs.dry_run }}
     permissions:

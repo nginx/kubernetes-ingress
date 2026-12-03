@@ -20,6 +20,7 @@
 .github/scripts/release-notes.j2
 .github/scripts/release-version-update.sh
 .github/scripts/requirements.txt
+.github/scripts/variables_test.sh
 .github/skills/*
 .github/workflows/build-base-images.yml
 .github/workflows/build-ot-dependency.yml
@@ -34,6 +35,7 @@
 .github/workflows/cve-publish.yml
 .github/workflows/dependency-review.yml
 .github/workflows/dockerhub-description.yml
+.github/workflows/embargo-sync.yml
 .github/workflows/docs-build-push.yml
 .github/workflows/f5-cla.yml
 .github/workflows/image-promotion.yml
