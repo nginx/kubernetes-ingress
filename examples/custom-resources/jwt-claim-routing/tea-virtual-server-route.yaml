@@ -1,0 +1,28 @@
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: tea
+  namespace: default
+spec:
+  host: cafe.example.com
+  upstreams:
+  - name: tea
+    service: tea-svc
+    port: 80
+  subroutes:
+  - path: /tea
+    policies:
+    - name: cafe-jwt # subroute-level policy
+    matches:
+    - conditions: # both conditions must match
+      - jwtHeader: kid # JOSE header
+        value: "0001"
+      - variable: $jwt_claim_sub # top-level claim, NGINX Plus variable
+        value: alice
+      action:
+        return:
+          code: 200
+          type: text/plain
+          body: "Welcome back, alice. Your tea is ready.\n"
+    action:
+      pass: tea
