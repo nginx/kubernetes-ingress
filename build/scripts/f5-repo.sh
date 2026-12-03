@@ -48,9 +48,9 @@ setup_alpine() {
     backup /etc/apk/repositories || return 0
     # '@' in the user name (e.g. an email) must be percent-encoded inside a URL
     user=$(printf '%s' "${F5_REPO_USER}" | sed 's/@/%40/g')
-    url=$(esc "https://${user}:${F5_REPO_TOKEN}@${F5_REPO_HOST}/${F5_ALPINE_REPO}/")
+    url=$(esc "https://${user}:${F5_REPO_TOKEN}@${F5_REPO_HOST}/artifactory/${F5_ALPINE_REPO}/")
     sed -i "s|https\?://dl-cdn.alpinelinux.org/alpine/|${url}|" /etc/apk/repositories
-    log "/etc/apk/repositories -> https://${F5_REPO_HOST}/${F5_ALPINE_REPO}/"
+    log "/etc/apk/repositories -> https://${F5_REPO_HOST}/artifactory/${F5_ALPINE_REPO}/"
 }
 
 setup_debian() {
@@ -94,9 +94,9 @@ setup_rhel() {
     require F5_UBI_REPO "${F5_UBI_REPO}"
     f=/etc/yum.repos.d/ubi.repo
     if backup "$f"; then
-        sed -i "s|https://cdn-ubi.redhat.com/|https://${F5_REPO_HOST}/${F5_UBI_REPO}/|" "$f"
+        sed -i "s|https://cdn-ubi.redhat.com/|https://${F5_REPO_HOST}/artifactory/${F5_UBI_REPO}/|" "$f"
         creds "$f"
-        log "${f} -> https://${F5_REPO_HOST}/${F5_UBI_REPO}/"
+        log "${f} -> https://${F5_REPO_HOST}/artifactory/${F5_UBI_REPO}/"
     fi
 
     # epel.repo only exists once epel-release is installed, so setup is called again after that
@@ -104,9 +104,9 @@ setup_rhel() {
     if backup "$f"; then
         require F5_EPEL_REPO "${F5_EPEL_REPO}"
         sed -i -e 's|^metalink *=|#metalink=|' \
-            -e "s|^#baseurl *= *https://download.example/pub/epel/|baseurl=https://${F5_REPO_HOST}/${F5_EPEL_REPO}/|" "$f"
+            -e "s|^#baseurl *= *https://download.example/pub/epel/|baseurl=https://${F5_REPO_HOST}/artifactory/${F5_EPEL_REPO}/|" "$f"
         creds "$f"
-        log "${f} -> https://${F5_REPO_HOST}/${F5_EPEL_REPO}/"
+        log "${f} -> https://${F5_REPO_HOST}/artifactory/${F5_EPEL_REPO}/"
     fi
 
     # shortcut: codecs.fedoraproject.org has no Artifactory mirror, so disable the repo during the build, until one exists
@@ -136,9 +136,9 @@ fetch() {
         require F5_REPO_USER "${F5_REPO_USER}"
         require F5_REPO_HOST "${F5_REPO_HOST}"
         require F5_FEDORA_REPO "${F5_FEDORA_REPO}"
-        log "fetching ${1#"${epel}"} from https://${F5_REPO_HOST}/${F5_FEDORA_REPO}/"
+        log "fetching ${1#"${epel}"} from https://${F5_REPO_HOST}/artifactory/${F5_FEDORA_REPO}/"
         curl -fsSL -u "${F5_REPO_USER}:${F5_REPO_TOKEN}" -o "$2" \
-            "https://${F5_REPO_HOST}/${F5_FEDORA_REPO}/${1#"${epel}"}"
+            "https://${F5_REPO_HOST}/artifactory/${F5_FEDORA_REPO}/${1#"${epel}"}"
     else
         curl -fsSL -o "$2" "$1"
     fi
