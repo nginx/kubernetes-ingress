@@ -1,0 +1,43 @@
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata:
+  name: virtual-server
+spec:
+  host: virtual-server.example.com
+  upstreams:
+  - name: backend2
+    service: backend2-svc
+    port: 80
+  - name: backend1
+    service: backend1-svc
+    port: 80
+  routes:
+  # backend1 for staff and premium tokens, backend2 for everyone else.
+  - path: "/backend1"
+    policies:
+    - name: jwt-routing
+    matches:
+    - conditions:
+      - jwtClaim: realm_access.roles
+        value: "~(^|[ ,])barista([ ,]|$)"
+      action:
+        pass: backend1
+    - conditions:
+      - jwtClaim: user_details.level
+        value: "~^Premium$"
+      action:
+        proxy:
+          upstream: backend1
+          rewritePath: /rewritten
+    action:
+      pass: backend2
+  # A JWT condition without a JWT policy fails closed.
+  - path: "/backend2"
+    matches:
+    - conditions:
+      - jwtClaim: sub
+        value: alice
+      action:
+        pass: backend1
+    action:
+      pass: backend2
