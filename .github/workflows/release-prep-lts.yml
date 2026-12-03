@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       skip_step:
-        description: "list of jobs to skip, comma-separated (e.g. build-artifacts,push-prep-images,stage-helm-chart,push-f5-registry,push-f5-registry,azure-upload)"
+        description: "list of jobs to skip, comma-separated (e.g. build-artifacts,push-prep-images,stage-helm-chart,push-f5-registry,azure-upload)"
         type: string
         required: false
 
