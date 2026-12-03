@@ -237,7 +237,7 @@ jobs:
             F5_EPEL_REPO=${{ vars.F5_EPEL_REPO }}
             F5_FEDORA_REPO=${{ vars.F5_FEDORA_REPO }}
             BUILD_OS=${{ inputs.build-os }}
-            PACKAGE_REPO=${{ inputs.pkg-src-plus }}
+            PLUS_PACKAGE_REPO=${{ inputs.pkg-src-plus }}
             IC_VERSION=${{ inputs.ic-version && inputs.ic-version || steps.meta.outputs.version }}
             ${{ inputs.nap-modules != '' && format('NAP_MODULES={0}', steps.nap_modules.outputs.name) || '' }}
           secret-envs: |
