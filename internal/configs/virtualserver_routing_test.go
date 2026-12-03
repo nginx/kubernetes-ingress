@@ -4071,6 +4071,7 @@ func TestGenerateMatchesConfig(t *testing.T) {
 		scIndex,
 		0,
 		weightChangesDynamicReload,
+		policyOwnerDetails{},
 	)
 	if !reflect.DeepEqual(result, expected) {
 		t.Errorf("generateMatchesConfig() returned \n%+v but expected \n%+v", result, expected)
@@ -4485,6 +4486,7 @@ func TestGenerateMatchesConfigWithMultipleSplits(t *testing.T) {
 		scIndex,
 		0,
 		weightChangesWithoutReload,
+		policyOwnerDetails{},
 	)
 	if !reflect.DeepEqual(result, expected) {
 		t.Errorf("generateMatchesConfig() returned \n%+v but expected \n%+v", result, expected)
