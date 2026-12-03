@@ -176,7 +176,7 @@ func newWeightTestLBCWithAutoadjust(tb testing.TB, dynamicReload, autoadjust boo
 			true, false, false,
 			validation.NewVirtualServerValidator(),
 			validation.NewGlobalConfigurationValidator(map[int]bool{}),
-			validation.NewTransportServerValidator(false, false, false),
+			validation.NewTransportServerValidator(false, false, false, true),
 			false, false, false, false, autoadjust, false,
 		),
 		weightChangesDynamicReload: dynamicReload,

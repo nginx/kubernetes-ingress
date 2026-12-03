@@ -1266,6 +1266,14 @@
             443
           ]
         },
+        "tlsPassthroughHashedSocketNames": {
+          "type": "boolean",
+          "default": true,
+          "title": "The tlsPassthroughHashedSocketNames",
+          "examples": [
+            true
+          ]
+        },
         "enableCertManager": {
           "type": "boolean",
           "default": false,
@@ -2514,6 +2522,7 @@
           "enableOIDC": false,
           "enableTLSPassthrough": false,
           "tlsPassthroughPort": 443,
+          "tlsPassthroughHashedSocketNames": true,
           "enableCertManager": false,
           "enableExternalDNS": false,
           "externalDNSGroupVersion": "externaldns.nginx.org/v1",
@@ -3161,6 +3170,7 @@
         "enableOIDC": false,
         "enableTLSPassthrough": false,
         "tlsPassthroughPort": 443,
+        "tlsPassthroughHashedSocketNames": true,
         "enableCertManager": false,
         "enableExternalDNS": false,
         "externalDNSGroupVersion": "externaldns.nginx.org/v1",

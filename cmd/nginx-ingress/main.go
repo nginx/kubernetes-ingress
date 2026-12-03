@@ -229,6 +229,7 @@ func main() {
 		StubStatusOverUnixSocketForOSS: *enablePrometheusMetrics,
 		TLSPassthrough:                 *enableTLSPassthrough,
 		TLSPassthroughPort:             *tlsPassthroughPort,
+		TLSPassthroughHashedSockets:    *tlsPassthroughHashedSocketNames,
 		EnableSnippets:                 *enableSnippets,
 		MainAppProtectLoadModule:       *appProtect,
 		MainAppProtectV5LoadModule:     appProtectV5,
@@ -290,7 +291,7 @@ func main() {
 		NginxVersion:                        nginxVersion,
 	})
 
-	transportServerValidator := cr_validation.NewTransportServerValidator(*enableTLSPassthrough, *enableSnippets, *nginxPlus)
+	transportServerValidator := cr_validation.NewTransportServerValidator(*enableTLSPassthrough, *enableSnippets, *nginxPlus, *tlsPassthroughHashedSocketNames)
 	virtualServerValidator := cr_validation.NewVirtualServerValidator(
 		cr_validation.IsPlus(*nginxPlus),
 		cr_validation.IsDosEnabled(*appProtectDos),
