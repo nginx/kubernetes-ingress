@@ -31,6 +31,7 @@ Workflows read repository variables instead of branching on `github.repository`,
 | `vars.RUNNER` | `ubuntu-26.04` | `aw-ubuntu-24.04-amd64` | `runs-on` of every CI job |
 | `vars.RELEASE_RUNNER` | `ubuntu-24.04-amd64` | `aw-ubuntu-24.04-amd64` | `runs-on` of release-adjacent jobs (`pull-nap-images.yml`) |
 | `vars.TEST_RUNNER_REGISTRY` | `ghcr.io/nginx/kubernetes-ingress` | GCR dev registry | `test-runner` image registry (`build-test-image.yml`, `resolve-test-runner`) |
+| `vars.F5_RELEASE_REGISTRY` | -- | set (`<host>/<repo>`) | Push target of `push-f5-registry.yml`; the job fails fast when unset |
 | `vars.IS_PUBLIC` | `true` | `false` | SARIF upload target in `security-scan` (GitHub code scanning vs Azure blob). Compared against an explicit value, so unset uploads nowhere |
 | `vars.MIRROR_SYNC_BRANCHES`, `vars.MIRROR_SYNC_REQUEST_ISSUE_NUMBER` | -- | set | `cve-publish.yml` branch mappings and request issue |
 
@@ -56,6 +57,7 @@ The file header of each action documents its contract (inputs, required `permiss
      build-artifacts.yml                  oss-release.yml   (skopeo copy)
      push-prep-images  --> docker-mgmt-test.nginx.com --> GCR / Docker Hub / ECR Public / Quay / GHCR / NGINX Registry
      stage-helm-chart  --> oci://docker-mgmt-test...  --> publish-helm.yml (Helm repo + GHCR)
+     push-f5-registry  --> F5 registry (images + chart; non-blocking leaf job)
      binaries (SBOM, Cosign)                            certify-openshift-images (Pyxis)
      azure-upload      --> Azure blob                   operator (dispatch nginx-ingress-helm-operator/sync-chart.yml)
                                                         release-gate -> tag -> release-assets -> github-release
@@ -89,6 +91,7 @@ release-prep.yml (dispatchable Stage 1: Creation)      [INTERNAL repo only]
   -> build-artifacts.yml (reusable)   <- the only release image build
   -> push-prep-images -> stages images in docker-mgmt-test.nginx.com
   -> stage-helm-chart -> stages Helm chart in oci://docker-mgmt-test.nginx.com/nginx-ic/helm
+  -> push-f5-registry -> push-f5-registry.yml copies images + chart to vars.F5_RELEASE_REGISTRY (nothing depends on it)
   -> binaries -> generates SBOM (Syft), signs (Cosign), creates tarballs
   -> azure-upload -> uploads signed tarballs to Azure blob storage
 
@@ -146,6 +149,7 @@ Because the stages are decoupled and live in separate repos, a transient failure
 | Workflow | Repo | Trigger | Purpose |
 | --- | --- | --- | --- |
 | `release-prep.yml` | internal | Manual dispatch | Stage 1: build artifacts, stage images and Helm chart in test registry (`docker-mgmt-test.nginx.com`), sign binaries, upload tarballs to Azure blob storage |
+| `push-f5-registry.yml` | internal | Manual dispatch, workflow_call | Copies prepped images (skopeo) and the staged Helm chart from `docker-mgmt-test.nginx.com` to `vars.F5_RELEASE_REGISTRY`. Called by `release-prep*.yml` as a non-blocking leaf job; dispatch it directly to retry. Has no `concurrency` block (a callee sharing the caller's group deadlocks) |
 | `release-publish.yml` | public | Manual dispatch | Stage 2: copy staged images to public registries, publish Helm chart, certify UBI images, dispatch operator sync PR, create git tag, upload release assets, close milestone, publish GitHub release, dispatch NKP catalog PR |
 | `release-prep-lts.yml` | internal | Manual dispatch | LTS Stage 1: build LTS Plus images & binaries, stage in test registry, sign binaries, upload tarballs to Azure blob storage |
 | `release-publish-lts.yml` | public | Manual dispatch | LTS Stage 2: copy staged LTS Plus images to public registries, publish LTS Helm chart (`nginx-ingress-lts`), create git tag, attach release assets, close milestone, publish GitHub release |
