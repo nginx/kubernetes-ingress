@@ -564,3 +564,52 @@ func TestHelmNICTLSPassthroughHashedSocketNamesLegacyValues(t *testing.T) {
 		t.Fatalf("expected -tls-passthrough-hashed-socket-names to be omitted so the binary default applies, rendered output:\n%s", output)
 	}
 }
+
+// TestHelmNICNotesExternalIPsDeprecation checks that NOTES.txt warns about the deprecated externalIPs values only
+// when they render, and names each one.
+func TestHelmNICNotesExternalIPsDeprecation(t *testing.T) {
+	t.Parallel()
+
+	helmChartPath, err := filepath.Abs("../nginx-ingress")
+	if err != nil {
+		t.Fatal("Failed to open helm chart path ../nginx-ingress")
+	}
+
+	tests := map[string]struct {
+		valuesFile string
+		wantValues []string
+	}{
+		"default values": {},
+		"controller service externalIPs": {
+			valuesFile: "testdata/list-configurations.yaml",
+			wantValues: []string{"controller.service.externalIPs"},
+		},
+		"additional service externalIPs without the controller service": {
+			valuesFile: "testdata/additional-services.yaml",
+			wantValues: []string{"controller.service.additionalServices.nginx-ingress-dns.externalIPs"},
+		},
+	}
+
+	for testName, tc := range tests {
+		t.Run(testName, func(t *testing.T) {
+			t.Parallel()
+			options := helmOptions{namespace: "default"}
+			if tc.valuesFile != "" {
+				options.valuesFiles = []string{tc.valuesFile}
+			}
+
+			notes := renderNotes(t, helmChartPath, "notes-external-ips", options)
+
+			if len(tc.wantValues) == 0 {
+				if strings.Contains(notes, "WARNING:") {
+					t.Fatalf("expected no deprecation warning in NOTES, got:\n%s", notes)
+				}
+				return
+			}
+			want := "WARNING: These values are deprecated:\n  - " + strings.Join(tc.wantValues, "\n  - ") + "\nKubernetes deprecated Service spec.externalIPs in 1.36."
+			if !strings.Contains(notes, want) {
+				t.Fatalf("expected NOTES to contain %q, got:\n%s", want, notes)
+			}
+		})
+	}
+}
