@@ -4,8 +4,9 @@ on:
   pull_request:
     branches:
       - main
-      - embargo/security-fixes*
-      - embargo/security-fixes-work/**
+      - embargo/main
+      - embargo/release-*
+      - embargo/work-*
     paths-ignore:
       - .github/permissions-tracking.md
   merge_group:
