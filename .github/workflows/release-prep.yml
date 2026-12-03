@@ -216,6 +216,7 @@ jobs:
 
   # Non-blocking leaf: nothing depends on it, so an F5 registry failure never
   # holds up binaries or azure-upload. Retry via a dispatch of push-f5-registry.yml.
+  # stage-helm-chart is always skipped on dry runs, so dry_run accepts that skip.
   push-f5-registry:
     name: Push to F5 Registry
     if: >-
@@ -223,7 +224,7 @@ jobs:
       !cancelled() &&
       needs.push-prep-images.result == 'success' &&
       (needs.stage-helm-chart.result == 'success' ||
-      (needs.stage-helm-chart.result == 'skipped' && contains(inputs.skip_step, 'stage-helm-chart'))) &&
+      (needs.stage-helm-chart.result == 'skipped' && (inputs.dry_run || contains(inputs.skip_step, 'stage-helm-chart')))) &&
       !contains(inputs.skip_step, 'push-f5-registry')
       )
     needs: [variables, push-prep-images, stage-helm-chart]
