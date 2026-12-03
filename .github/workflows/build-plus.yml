@@ -127,10 +127,10 @@ jobs:
       - name: Setup Artifactory secrets
         uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730
         with:
-          client-id: "${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}"
-          tenant-id: "${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}"
-          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token"
+          client-id: ${{ secrets.AZURE_VAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.NIC_KEYVAULT_NAME }}
+          secret-names: "artifactory-service-user-nic, artifactory-service-user-nic-token"
           env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN"
         if: ${{ inputs.authenticated && vars.F5_REPO_HOST != '' }}
 
@@ -139,7 +139,7 @@ jobs:
         with:
           username: ${{ env.DOCKER_USERNAME }}
           password: ${{ env.DOCKER_PASSWORD }}
-        if: ${{ inputs.authenticated && contains(vars.DOCKER_REGISTRY || 'docker.io', 'docker.io') }}
+        if: ${{ inputs.authenticated }}
 
       - name: F5 registry login
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
