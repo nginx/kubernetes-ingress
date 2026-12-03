@@ -15,6 +15,10 @@ type ConditionApplyConfiguration struct {
 	Argument *string `json:"argument,omitempty"`
 	// The name of an NGINX variable. Must start with $.
 	Variable *string `json:"variable,omitempty"`
+	// The path of a JWT claim. Nested claims are separated by ".", for example realm_access.roles. The claim is read from the token after it is validated by the JWT policy of the route. Requires NGINX Plus and a JWT policy.
+	JWTClaimPath *string `json:"jwtClaim,omitempty"`
+	// The name of a JWT JOSE header, for example kid. The header is read from the token after it is validated by the JWT policy of the route. Requires NGINX Plus and a JWT policy.
+	JWTHeader *string `json:"jwtHeader,omitempty"`
 	// The value to match the condition against.
 	Value *string `json:"value,omitempty"`
 }
@@ -54,6 +58,22 @@ func (b *ConditionApplyConfiguration) WithArgument(value string) *ConditionApply
 // If called multiple times, the Variable field is set to the value of the last call.
 func (b *ConditionApplyConfiguration) WithVariable(value string) *ConditionApplyConfiguration {
 	b.Variable = &value
+	return b
+}
+
+// WithJWTClaimPath sets the JWTClaimPath field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the JWTClaimPath field is set to the value of the last call.
+func (b *ConditionApplyConfiguration) WithJWTClaimPath(value string) *ConditionApplyConfiguration {
+	b.JWTClaimPath = &value
+	return b
+}
+
+// WithJWTHeader sets the JWTHeader field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the JWTHeader field is set to the value of the last call.
+func (b *ConditionApplyConfiguration) WithJWTHeader(value string) *ConditionApplyConfiguration {
+	b.JWTHeader = &value
 	return b
 }
 
