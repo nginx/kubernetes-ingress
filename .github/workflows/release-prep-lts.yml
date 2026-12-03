@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       skip_step:
-        description: "list of jobs to skip, comma-separated (e.g. build-artifacts,push-prep-images,stage-helm-chart,azure-upload)"
+        description: "list of jobs to skip, comma-separated (e.g. build-artifacts,push-prep-images,stage-helm-chart,push-f5-registry,azure-upload)"
         type: string
         required: false
 
@@ -208,6 +208,31 @@ jobs:
       nginx_helm_repo: false
       runner: "aw-ubuntu-24.04-amd64"
       oci_registries: "oci://docker-mgmt-test.nginx.com/nginx-ic/lts/helm"
+    secrets: inherit
+
+  # Non-blocking leaf: nothing depends on it, so an F5 registry failure never
+  # holds up binaries or azure-upload. Retry via a dispatch of push-f5-registry.yml.
+  # stage-helm-chart is always skipped on dry runs, so dry_run accepts that skip.
+  push-f5-registry:
+    name: Push to F5 Registry
+    if: >-
+      github.repository == 'nginx/kubernetes-ingress-internal' && (
+      !cancelled() &&
+      needs.push-prep-images.result == 'success' &&
+      (needs.stage-helm-chart.result == 'success' ||
+      (needs.stage-helm-chart.result == 'skipped' && (inputs.dry_run || contains(inputs.skip_step, 'stage-helm-chart')))) &&
+      !contains(inputs.skip_step, 'push-f5-registry')
+      )
+    needs: [variables, push-prep-images, stage-helm-chart]
+    permissions:
+      contents: read
+      id-token: write # for getting ID token to login to docker-mgmt-test.nginx.com
+    uses: ./.github/workflows/push-f5-registry.yml
+    with:
+      version: ${{ inputs.lts_version }}
+      chart_version: ${{ needs.variables.outputs.chart_version }}
+      lts: true
+      dry_run: ${{ inputs.dry_run }}
     secrets: inherit
 
   binaries:
