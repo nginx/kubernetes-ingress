@@ -147,6 +147,34 @@ Do not hard-code `IC_VERSION`, `NGINX_*_VERSION`, `AGENT_*_VERSION` or `NAP_WAF_
 
 Package repo definitions (`*.repo`, `*.sources`, `90pkgs-nginx`) are likewise fetched in `nginx-files` from `cs.nginx.com` and `nginx/k8s-common`, then rewritten with `sed` to inject the version, the `*_PACKAGE_REPO` host override, and the `k8s-ic-<IC_VERSION>` user-agent used for usage attribution.
 
+### F5 package mirror (`f5-repo.sh`)
+
+`f5-repo.sh setup` points the OS package repos at the F5 Artifactory mirror for one `RUN` step and `f5-repo.sh restore` puts the originals back in the same `RUN`, so credentials and mirror URLs never reach an image layer. Setup reads `F5_REPO_USER`/`F5_REPO_TOKEN` (optional `--secret` mounts) plus the build args `F5_REPO_HOST` (bare host, no `/artifactory`) and `F5_ALPINE_REPO`, `F5_DEBIAN_REPO`, `F5_DEBIAN_SECURITY_REPO`, `F5_UBI_REPO`, `F5_EPEL_REPO`, `F5_FEDORA_REPO`. **With no `F5_REPO_TOKEN` it exits immediately and the public repos are used**; this is how public and fork builds stay off Artifactory.
+
+- **Remote repos** pass the upstream signed index through, so the base image already trusts them.
+- **Virtual repos** are re-signed by Artifactory with the repo's key pair. `setup` reads the repo config (`api/repositories/<repo>`, field `primaryKeyPairRef`, falling back to `keyPair`), downloads that key pair's public key and `track`s it so `restore` deletes it. An unreadable config means "no key pair", so remote repos never depend on API permissions.
+  - Alpine: the key file must be named after the index's `.SIGN.RSA.<name>` entry; skipped when `/etc/apk/keys/<name>` already exists.
+  - Debian: `Signed-By` lists the Artifactory key **and** `debian-archive-keyring.pgp`, because the virtual repo re-signs some suites (`trixie`) and passes others (`trixie-updates`, `trixie-security`) through with Debian's own signature. `debian-slim` has no curl or wget, so the download uses `/usr/lib/apt/apt-helper`; `Acquire::https::SendAccept "false"` stops apt sending `Accept: text/*`, which the Artifactory JSON API answers with `406`.
+- UBI/EPEL/Fedora need no key handling: dnf checks each package's own signature, not the repo metadata.
+
+Local build (the Makefile defaults to the virtual repos; use `<host>` from the team docs, never commit it):
+
+```sh
+F5_REPO_USER=<user> F5_REPO_TOKEN=<token> F5_REPO_HOST=<host> make debian-image
+docker run --rm --user 0 --entrypoint sh <image> -c 'grep -rl "$0" /etc; test $? -eq 1' <host>   # leak check: must print nothing
+make alpine-image F5_ALPINE_REPO=alpine-remote   # same script against a remote repo
+```
+
+Troubleshooting:
+
+| Log line | Cause |
+| --- | --- |
+| apk `UNTRUSTED signature` then `no such package` | the virtual Alpine repo has no key pair. Attach it **when creating the repo**; adding it to an existing repo through the API had no effect |
+| apt `The repository ... is not signed` with no `InRelease` | the virtual Debian repo has no key pair (`primaryKeyPairRef` empty) |
+| apt `Missing key ... needed to verify signature` | the suite is signed by Debian, not Artifactory: `Signed-By` must also list `debian-archive-keyring.pgp` |
+| `F5_<OS>_REPO must be set` | the matching `F5_REMOTE_<OS>_REPO` / `F5_VIRTUAL_<OS>_REPO` CI variable is missing |
+| `404` on every URL | `F5_REPO_HOST` includes `/artifactory`; the script adds it |
+
 ---
 
 ## Key Conventions

@@ -32,8 +32,18 @@ Workflows read repository variables instead of branching on `github.repository`,
 | `vars.RELEASE_RUNNER` | `ubuntu-24.04-amd64` | `aw-ubuntu-24.04-amd64` | `runs-on` of release-adjacent jobs (`pull-nap-images.yml`) |
 | `vars.TEST_RUNNER_REGISTRY` | `ghcr.io/nginx/kubernetes-ingress` | GCR dev registry | `test-runner` image registry (`build-test-image.yml`, `resolve-test-runner`) |
 | `vars.F5_RELEASE_REGISTRY` | -- | set (`<host>/<repo>`) | Push target of `push-f5-registry.yml`; the job fails fast when unset |
+| `vars.F5_REPO_HOST` | -- (**must stay unset**, at repo and org level) | set (bare host, no `/artifactory`) | Switches on every Artifactory step in `build-oss.yml`/`build-plus.yml`/`build-base-images.yml`: Vault credentials, F5 registry login, `f5-repo-*` build secrets, leak check. Unset means the public package repos |
+| `vars.F5_REPOS` | -- | `remote` or `virtual` | Mirror set used by PR, merge-group, scheduled and release builds; unset means `remote` |
+| `vars.F5_REMOTE_<OS>_REPO`, `vars.F5_VIRTUAL_<OS>_REPO` | -- | set | Artifactory repo names, `<OS>` = `ALPINE`, `DEBIAN`, `DEBIAN_SECURITY`, `UBI`, `EPEL`, `FEDORA`. They feed the `F5_<OS>_REPO` build args. A missing one fails authenticated builds with `F5_<OS>_REPO must be set` |
 | `vars.IS_PUBLIC` | `true` | `false` | SARIF upload target in `security-scan` (GitHub code scanning vs Azure blob). Compared against an explicit value, so unset uploads nowhere |
 | `vars.MIRROR_SYNC_BRANCHES`, `vars.MIRROR_SYNC_REQUEST_ISSUE_NUMBER` | -- | set | `cve-publish.yml` branch mappings and request issue |
+
+**F5 mirror selection** (`remote` vs `virtual` repos):
+
+- `ci.yml` has an `f5_repos` dispatch input (`remote` default, `virtual`) for testing virtual repos without touching the variables other PRs use. Set `force: true` as well, or cached base images skip the Dockerfile. `build-base-images.yml` has the same input; use `push_images: false` when testing, or the run overwrites the shared base-image tags.
+- Build args use `(inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_<OS>_REPO || vars.F5_REMOTE_<OS>_REPO`. The `|| vars.F5_REPOS` is required: `build-artifacts.yml` always passes `f5-repos` on, even as `""`, and a called workflow's `default` only applies when the caller omits the input, so a default alone never sees the variable. Keep `build-oss.yml` and `build-plus.yml` identical.
+- **Public repo and fork PRs never use Artifactory**: every step is gated on `vars.F5_REPO_HOST != ''` (and `inputs.authenticated`), and `f5-repo.sh` exits early without a token. Never set `F5_REPO_HOST` where the public repo can read it.
+- Changing the mirror names or `F5_REPOS` affects every open PR, because variables are shared across branches. A branch that predates the `f5-repo.sh` key handling fails on virtual Alpine/Debian repos until it rebases.
 
 ### Composite Actions (`.github/actions/`)
 
