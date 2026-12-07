@@ -18,6 +18,11 @@ on:
       authenticated:
         required: true
         type: boolean
+      f5-repos:
+        description: "F5 Alpine, Debian, UBI, EPEL and Fedora mirrors: virtual uses the F5_VIRTUAL_*_REPO variables, anything else the F5_REMOTE_*_REPO ones; empty uses the F5_REPOS variable"
+        required: false
+        type: string
+        default: ""
       force:
         description: Always build artifacts
         type: boolean
@@ -270,6 +275,7 @@ jobs:
       go-md5: ${{ inputs.go-md5 }}
       base-image-md5: ${{ inputs.docker-md5 }}
       authenticated: ${{ inputs.authenticated }}
+      f5-repos: ${{ inputs.f5-repos }}
       full-build: ${{ inputs.force }}
       tag: ${{ inputs.tag }}
       branch: ${{ inputs.branch }}
@@ -308,6 +314,7 @@ jobs:
       branch: ${{ inputs.branch }}
       tag: ${{ inputs.tag }}
       authenticated: ${{ inputs.authenticated }}
+      f5-repos: ${{ inputs.f5-repos }}
       full-build: ${{ inputs.force }}
       ic-version: ${{ inputs.ic-version }}
       runner: ${{ inputs.runner }}
@@ -345,6 +352,7 @@ jobs:
       tag: ${{ inputs.tag }}
       nap-modules: ${{ matrix.nap_modules }}
       authenticated: ${{ inputs.authenticated }}
+      f5-repos: ${{ inputs.f5-repos }}
       full-build: ${{ inputs.force }}
       ic-version: ${{ inputs.ic-version }}
       runner: ${{ inputs.runner }}

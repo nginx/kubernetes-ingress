@@ -28,6 +28,11 @@ on:
       branch:
         required: true
         type: string
+      f5-repos:
+        description: "F5 Alpine, Debian, UBI, EPEL and Fedora mirrors: virtual uses the F5_VIRTUAL_*_REPO variables, anything else the F5_REMOTE_*_REPO ones; empty uses the F5_REPOS variable"
+        required: false
+        type: string
+        default: ""
       authenticated:
         required: true
         type: boolean
@@ -225,12 +230,12 @@ jobs:
             BUILDKIT_SYNTAX=${{ env.BUILDKIT_SYNTAX }}
             GHCR_REGISTRY=${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
             F5_REPO_HOST=${{ vars.F5_REPO_HOST }}
-            F5_ALPINE_REPO=${{ vars.F5_ALPINE_REPO }}
-            F5_DEBIAN_REPO=${{ vars.F5_DEBIAN_REPO }}
-            F5_DEBIAN_SECURITY_REPO=${{ vars.F5_DEBIAN_SECURITY_REPO }}
-            F5_UBI_REPO=${{ vars.F5_UBI_REPO }}
-            F5_EPEL_REPO=${{ vars.F5_EPEL_REPO }}
-            F5_FEDORA_REPO=${{ vars.F5_FEDORA_REPO }}
+            F5_ALPINE_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_ALPINE_REPO || vars.F5_REMOTE_ALPINE_REPO }}
+            F5_DEBIAN_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_REPO || vars.F5_REMOTE_DEBIAN_REPO }}
+            F5_DEBIAN_SECURITY_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_SECURITY_REPO || vars.F5_REMOTE_DEBIAN_SECURITY_REPO }}
+            F5_UBI_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_UBI_REPO || vars.F5_REMOTE_UBI_REPO }}
+            F5_EPEL_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_EPEL_REPO || vars.F5_REMOTE_EPEL_REPO }}
+            F5_FEDORA_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_FEDORA_REPO || vars.F5_REMOTE_FEDORA_REPO }}
             OSS_PACKAGE_REPO=${{ inputs.pkg-src-oss }}
             BUILD_OS=${{ inputs.build-os }}
             IC_VERSION=${{ inputs.ic-version && inputs.ic-version || steps.meta.outputs.version }}
@@ -293,12 +298,12 @@ jobs:
             BUILDKIT_SYNTAX=${{ env.BUILDKIT_SYNTAX }}
             GHCR_REGISTRY=${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
             F5_REPO_HOST=${{ vars.F5_REPO_HOST }}
-            F5_ALPINE_REPO=${{ vars.F5_ALPINE_REPO }}
-            F5_DEBIAN_REPO=${{ vars.F5_DEBIAN_REPO }}
-            F5_DEBIAN_SECURITY_REPO=${{ vars.F5_DEBIAN_SECURITY_REPO }}
-            F5_UBI_REPO=${{ vars.F5_UBI_REPO }}
-            F5_EPEL_REPO=${{ vars.F5_EPEL_REPO }}
-            F5_FEDORA_REPO=${{ vars.F5_FEDORA_REPO }}
+            F5_ALPINE_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_ALPINE_REPO || vars.F5_REMOTE_ALPINE_REPO }}
+            F5_DEBIAN_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_REPO || vars.F5_REMOTE_DEBIAN_REPO }}
+            F5_DEBIAN_SECURITY_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_SECURITY_REPO || vars.F5_REMOTE_DEBIAN_SECURITY_REPO }}
+            F5_UBI_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_UBI_REPO || vars.F5_REMOTE_UBI_REPO }}
+            F5_EPEL_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_EPEL_REPO || vars.F5_REMOTE_EPEL_REPO }}
+            F5_FEDORA_REPO=${{ (inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_FEDORA_REPO || vars.F5_REMOTE_FEDORA_REPO }}
             OSS_PACKAGE_REPO=${{ inputs.pkg-src-oss }}
             BUILD_OS=${{ inputs.build-os }}
             ${{ inputs.authenticated && format('PREBUILT_BASE_IMG={0}', steps.base_name.outputs.image) || '' }}

@@ -24,6 +24,14 @@ on:
         description: "Run unit & e2e tests"
         required: false
         default: true
+      f5_repos:
+        type: choice
+        description: "F5 package mirrors (Alpine, Debian, UBI, EPEL, Fedora) for the image builds, from the F5_REMOTE_*_REPO or F5_VIRTUAL_*_REPO variables (set force to rebuild the base images)"
+        required: false
+        default: remote
+        options:
+          - remote
+          - virtual
 
 defaults:
   run:
@@ -420,6 +428,7 @@ jobs:
       image-matrix-nap: ${{ needs.checks.outputs.image_matrix_nap }}
       ic-version: ${{ needs.checks.outputs.ic_version }}
       authenticated: ${{ needs.checks.outputs.forked_workflow == 'false' }}
+      f5-repos: ${{ inputs.f5_repos || vars.F5_REPOS }}
       runner: ${{ vars.RUNNER || 'ubuntu-26.04' }}
       write-to-cache: ${{ github.ref_name == github.event.repository.default_branch && true || false }}
     permissions:
