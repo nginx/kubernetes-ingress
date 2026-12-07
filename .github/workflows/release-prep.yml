@@ -19,6 +19,14 @@ on:
         description: "Release branch to build from (e.g. release-5.5)"
         required: true
         type: string
+      f5_repos:
+        type: choice
+        description: "F5 package mirrors (Alpine, Debian, UBI, EPEL, Fedora) for the image builds, from the F5_REMOTE_*_REPO or F5_VIRTUAL_*_REPO variables (set force to rebuild the base images)"
+        required: false
+        default: remote
+        options:
+          - remote
+          - virtual
       dry_run:
         description: "Dry Run?"
         type: boolean
@@ -127,6 +135,7 @@ jobs:
       go-md5: ${{ needs.variables.outputs.go_code_md5 }}
       docker-md5: ${{ needs.variables.outputs.docker_md5 }}
       runner: ${{ vars.RELEASE_RUNNER || 'aw-ubuntu-24.04-amd64' }}
+      f5-repos: ${{ inputs.f5_repos }}
       write-to-cache: true
       read-from-cache: false
     secrets: inherit
