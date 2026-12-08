@@ -405,16 +405,36 @@ func validateJWTAuthentication(jwt *v1.JWTAuth, fieldPath *field.Path) field.Err
 	}
 
 	if jwt.Leeway != "" {
-		if ContainsWhitespaceOrQuotes(jwt.Leeway) {
-			allErrs = append(allErrs, field.Invalid(fieldPath.Child("leeway"), jwt.Leeway, "must not include whitespace, quotes, or dangerous characters"))
-		}
-		allErrs = append(allErrs, validateTime(jwt.Leeway, fieldPath.Child("leeway"))...)
+		allErrs = append(allErrs, validateJWTLeeway(jwt.Leeway, fieldPath.Child("leeway"))...)
 	}
 
 	if jwt.Secret != "" {
 		return append(allErrs, validateJWTLocalSecret(jwt, fieldPath)...)
 	}
 	return append(allErrs, validateJWTRemoteJWKS(jwt, fieldPath)...)
+}
+
+const (
+	jwtLeewayMaxLength = 32
+	// NGINX parses auth_jwt_leeway in milliseconds mode (ngx_parse_time with is_sec=0),
+	// which accepts w, d, h, m, s, ms and rejects y (years) and M (months).
+	jwtLeewayFmt = `^(\d{1,9}w)?(\d{1,9}d)?(\d{1,9}h)?(\d{1,9}m)?(\d{1,9}s?)?(\d{1,9}ms)?$`
+)
+
+var jwtLeewayRegexp = regexp.MustCompile(jwtLeewayFmt)
+
+func validateJWTLeeway(leeway string, fieldPath *field.Path) field.ErrorList {
+	var allErrs field.ErrorList
+	if len(leeway) > jwtLeewayMaxLength {
+		allErrs = append(allErrs, field.Invalid(fieldPath, leeway, fmt.Sprintf("must be at most %d characters", jwtLeewayMaxLength)))
+	}
+	if ContainsWhitespaceOrQuotes(leeway) {
+		allErrs = append(allErrs, field.Invalid(fieldPath, leeway, "must not include whitespace, quotes, or dangerous characters"))
+	}
+	if !jwtLeewayRegexp.MatchString(leeway) {
+		allErrs = append(allErrs, field.Invalid(fieldPath, leeway, "must be a valid NGINX milliseconds-mode time duration (supported units: w, d, h, m, s, ms)"))
+	}
+	return allErrs
 }
 
 // validateJWTLocalSecret validates the fields of a JWT policy that verifies tokens with a local Kubernetes secret.

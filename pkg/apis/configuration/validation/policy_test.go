@@ -400,6 +400,54 @@ func TestValidatePolicy_JWTIsNotValidOn(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "Invalid leeway combining years and milliseconds",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "1y500ms",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway with years unit unsupported in milliseconds mode",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "1y",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway with months unit unsupported in milliseconds mode",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "2M",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway exceeding max length",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "123456789w123456789d123456789h123s",
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tt {
