@@ -413,25 +413,25 @@ func TestValidatePolicy_JWTIsNotValidOn(t *testing.T) {
 			},
 		},
 		{
-			name: "Invalid leeway with years unit unsupported in milliseconds mode",
+			name: "Invalid leeway with milliseconds unit unsupported in seconds mode",
 			policy: &v1.Policy{
 				Spec: v1.PolicySpec{
 					JWTAuth: &v1.JWTAuth{
 						Realm:  "My Product API",
 						Secret: "my-secret",
-						Leeway: "1y",
+						Leeway: "500ms",
 					},
 				},
 			},
 		},
 		{
-			name: "Invalid leeway with months unit unsupported in milliseconds mode",
+			name: "Invalid leeway with compound milliseconds unit",
 			policy: &v1.Policy{
 				Spec: v1.PolicySpec{
 					JWTAuth: &v1.JWTAuth{
 						Realm:  "My Product API",
 						Secret: "my-secret",
-						Leeway: "2M",
+						Leeway: "1s500ms",
 					},
 				},
 			},
@@ -725,13 +725,25 @@ func TestValidatePolicy_RequiresKeyCacheValueForJWTPolicy(t *testing.T) {
 			},
 		},
 		{
-			name: "with Secret and millisecond Leeway",
+			name: "with Secret and bare integer seconds Leeway",
 			policy: &v1.Policy{
 				Spec: v1.PolicySpec{
 					JWTAuth: &v1.JWTAuth{
 						Realm:  "My Product API",
 						Secret: "my-secret",
-						Leeway: "500ms",
+						Leeway: "30",
+					},
+				},
+			},
+		},
+		{
+			name: "with Secret and years/months Leeway",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "1y2M",
 					},
 				},
 			},
