@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/nginx/kubernetes-ingress/internal/configs"
 	internalvalidation "github.com/nginx/kubernetes-ingress/internal/validation"
 	conf_v1 "github.com/nginx/kubernetes-ingress/pkg/apis/configuration/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -15,24 +16,42 @@ import (
 
 // TransportServerValidator validates a TransportServer resource.
 type TransportServerValidator struct {
-	tlsPassthrough  bool
-	snippetsEnabled bool
-	isPlus          bool
+	tlsPassthrough    bool
+	snippetsEnabled   bool
+	isPlus            bool
+	hashedSocketNames bool
 }
 
 // NewTransportServerValidator creates a new TransportServerValidator.
-func NewTransportServerValidator(tlsPassthrough bool, snippetsEnabled bool, isPlus bool) *TransportServerValidator {
+func NewTransportServerValidator(tlsPassthrough bool, snippetsEnabled bool, isPlus bool, hashedSocketNames bool) *TransportServerValidator {
 	return &TransportServerValidator{
-		tlsPassthrough:  tlsPassthrough,
-		snippetsEnabled: snippetsEnabled,
-		isPlus:          isPlus,
+		tlsPassthrough:    tlsPassthrough,
+		snippetsEnabled:   snippetsEnabled,
+		isPlus:            isPlus,
+		hashedSocketNames: hashedSocketNames,
 	}
 }
 
 // ValidateTransportServer validates a TransportServer.
 func (tsv *TransportServerValidator) ValidateTransportServer(transportServer *conf_v1.TransportServer) error {
 	allErrs := tsv.validateTransportServerSpec(&transportServer.Spec, field.NewPath("spec"))
+	allErrs = append(allErrs, tsv.validateTLSPassthroughSocketPath(transportServer)...)
 	return allErrs.ToAggregate()
+}
+
+// validateTLSPassthroughSocketPath rejects TLS Passthrough TransportServers whose legacy unix socket path
+// exceeds the OS limit, as NGINX would fail to load it and block every subsequent reload.
+func (tsv *TransportServerValidator) validateTLSPassthroughSocketPath(ts *conf_v1.TransportServer) field.ErrorList {
+	if tsv.hashedSocketNames || ts.Spec.Listener.Name != conf_v1.TLSPassthroughListenerName {
+		return nil
+	}
+	socketPath := configs.TLSPassthroughUnixSocketPath(ts.Namespace, ts.Name, false)
+	if len(socketPath) <= configs.MaxUnixSocketPathLength {
+		return nil
+	}
+	return field.ErrorList{field.Invalid(field.NewPath("metadata"), ts.Namespace+"/"+ts.Name,
+		fmt.Sprintf("TLS Passthrough unix socket path %q is %d characters, exceeding the limit of %d; shorten the namespace and name or enable -tls-passthrough-hashed-socket-names",
+			socketPath, len(socketPath), configs.MaxUnixSocketPathLength))}
 }
 
 func (tsv *TransportServerValidator) validateTransportServerSpec(spec *conf_v1.TransportServerSpec, fieldPath *field.Path) field.ErrorList {

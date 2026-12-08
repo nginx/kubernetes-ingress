@@ -397,10 +397,10 @@
                     },
                     "tag": {
                       "type": "string",
-                      "default": "5.16.2",
+                      "default": "5.16.3",
                       "title": "The tag of the  App Protect WAF v5 Enforcer image",
                       "examples": [
-                        "5.16.2"
+                        "5.16.3"
                       ]
                     },
                     "digest": {
@@ -436,7 +436,7 @@
                   "examples": [
                     {
                       "repository": "private-registry.nginx.com/nap/waf-enforcer",
-                      "tag": "5.16.2",
+                      "tag": "5.16.3",
                       "pullPolicy": "IfNotPresent"
                     }
                   ]
@@ -474,10 +474,10 @@
                     },
                     "tag": {
                       "type": "string",
-                      "default": "5.16.2",
+                      "default": "5.16.3",
                       "title": "The tag of the  App Protect WAF v5 Config Manager image",
                       "examples": [
-                        "5.16.2"
+                        "5.16.3"
                       ]
                     },
                     "digest": {
@@ -513,7 +513,7 @@
                   "examples": [
                     {
                       "repository": "private-registry.nginx.com/nap/waf-config-mgr",
-                      "tag": "5.16.2",
+                      "tag": "5.16.3",
                       "pullPolicy": "IfNotPresent"
                     }
                   ]
@@ -570,10 +570,10 @@
                     },
                     "tag": {
                       "type": "string",
-                      "default": "5.16.2",
+                      "default": "5.16.3",
                       "title": "The tag of the App Protect WAF v5 IP Intelligence image",
                       "examples": [
-                        "5.16.2"
+                        "5.16.3"
                       ]
                     },
                     "digest": {
@@ -609,7 +609,7 @@
                   "examples": [
                     {
                       "repository": "private-registry.nginx.com/nap/waf-ip-intelligence",
-                      "tag": "5.16.2",
+                      "tag": "5.16.3",
                       "pullPolicy": "IfNotPresent"
                     }
                   ]
@@ -854,10 +854,10 @@
             },
             "tag": {
               "type": "string",
-              "default": "5.8.0",
+              "default": "5.8.1",
               "title": "The tag of the Ingress Controller image",
               "examples": [
-                "5.8.0"
+                "5.8.1"
               ]
             },
             "digest": {
@@ -893,7 +893,7 @@
           "examples": [
             {
               "repository": "nginx/nginx-ingress",
-              "tag": "5.8.0",
+              "tag": "5.8.1",
               "pullPolicy": "IfNotPresent"
             }
           ]
@@ -1264,6 +1264,14 @@
           "title": "The tlsPassthroughPort",
           "examples": [
             443
+          ]
+        },
+        "tlsPassthroughHashedSocketNames": {
+          "type": "boolean",
+          "default": true,
+          "title": "The tlsPassthroughHashedSocketNames",
+          "examples": [
+            true
           ]
         },
         "enableCertManager": {
@@ -2055,6 +2063,11 @@
           "title": "The priorityClassName",
           "$ref": "#/definitions/io.k8s.api.core.v1.PodSpec/properties/priorityClassName"
         },
+        "runtimeClassName": {
+          "default": "",
+          "title": "The runtimeClassName",
+          "$ref": "#/definitions/io.k8s.api.core.v1.PodSpec/properties/runtimeClassName"
+        },
         "podDisruptionBudget": {
           "type": "object",
           "default": {},
@@ -2370,7 +2383,7 @@
               "port": 50000,
               "image": {
                 "repository": "private-registry.nginx.com/nap/waf-enforcer",
-                "tag": "5.16.2",
+                "tag": "5.16.3",
                 "pullPolicy": "IfNotPresent"
               },
               "securityContext": {}
@@ -2378,7 +2391,7 @@
             "configManager": {
               "image": {
                 "repository": "private-registry.nginx.com/nap/waf-config-mgr",
-                "tag": "5.16.2",
+                "tag": "5.16.3",
                 "pullPolicy": "IfNotPresent"
               },
               "securityContext": {
@@ -2396,7 +2409,7 @@
               "enable": false,
               "image": {
                 "repository": "private-registry.nginx.com/nap/waf-ip-intelligence",
-                "tag": "5.16.2",
+                "tag": "5.16.3",
                 "pullPolicy": "IfNotPresent"
               },
               "securityContext": {
@@ -2436,7 +2449,7 @@
           "customPorts": [],
           "image": {
             "repository": "nginx/nginx-ingress",
-            "tag": "5.8.0",
+            "tag": "5.8.1",
             "digest": "",
             "pullPolicy": "IfNotPresent"
           },
@@ -2514,6 +2527,7 @@
           "enableOIDC": false,
           "enableTLSPassthrough": false,
           "tlsPassthroughPort": 443,
+          "tlsPassthroughHashedSocketNames": true,
           "enableCertManager": false,
           "enableExternalDNS": false,
           "externalDNSGroupVersion": "externaldns.nginx.org/v1",
@@ -2575,6 +2589,7 @@
             "extraLabels": {}
           },
           "priorityClassName": "",
+          "runtimeClassName": "",
           "readyStatus": {
             "enable": true,
             "port": 8081,
@@ -3017,7 +3032,7 @@
             "port": 50000,
             "image": {
               "repository": "private-registry.nginx.com/nap/waf-enforcer",
-              "tag": "5.16.2",
+              "tag": "5.16.3",
               "pullPolicy": "IfNotPresent"
             },
             "securityContext": {}
@@ -3025,7 +3040,7 @@
           "configManager": {
             "image": {
               "repository": "private-registry.nginx.com/nap/waf-config-mgr",
-              "tag": "5.16.2",
+              "tag": "5.16.3",
               "pullPolicy": "IfNotPresent"
             },
             "securityContext": {
@@ -3043,7 +3058,7 @@
             "enable": false,
             "image": {
               "repository": "private-registry.nginx.com/nap/waf-ip-intelligence",
-              "tag": "5.16.2",
+              "tag": "5.16.3",
               "pullPolicy": "IfNotPresent"
             },
             "securityContext": {
@@ -3083,7 +3098,7 @@
         "customPorts": [],
         "image": {
           "repository": "nginx/nginx-ingress",
-          "tag": "5.8.0",
+          "tag": "5.8.1",
           "digest": "",
           "pullPolicy": "IfNotPresent"
         },
@@ -3161,6 +3176,7 @@
         "enableOIDC": false,
         "enableTLSPassthrough": false,
         "tlsPassthroughPort": 443,
+        "tlsPassthroughHashedSocketNames": true,
         "enableCertManager": false,
         "enableExternalDNS": false,
         "externalDNSGroupVersion": "externaldns.nginx.org/v1",
@@ -3222,6 +3238,7 @@
           "extraLabels": {}
         },
         "priorityClassName": "",
+        "runtimeClassName": "",
         "readyStatus": {
           "enable": true,
           "port": 8081,

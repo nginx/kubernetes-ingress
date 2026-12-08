@@ -288,6 +288,29 @@ func TestHelmNICTemplate(t *testing.T) {
 			releaseName: "batch-reload-window",
 			namespace:   "default",
 		},
+		"tlsPassthroughLegacySocketNames": {
+			valuesFile:  "testdata/tls-passthrough-legacy-socket-names.yaml",
+			releaseName: "tls-passthrough-legacy-socket-names",
+			namespace:   "default",
+		},
+		"runtimeClassNameDeployment": {
+			valuesFile:    "testdata/runtime-class-deployment.yaml",
+			releaseName:   "runtime-class-deployment",
+			namespace:     "default",
+			templateFiles: []string{"templates/controller-deployment.yaml"},
+		},
+		"runtimeClassNameDaemonSet": {
+			valuesFile:    "testdata/runtime-class-daemonset.yaml",
+			releaseName:   "runtime-class-daemonset",
+			namespace:     "default",
+			templateFiles: []string{"templates/controller-daemonset.yaml"},
+		},
+		"runtimeClassNameStatefulSet": {
+			valuesFile:    "testdata/runtime-class-statefulset.yaml",
+			releaseName:   "runtime-class-statefulset",
+			namespace:     "default",
+			templateFiles: []string{"templates/controller-statefulset.yaml"},
+		},
 	}
 
 	// Path to the helm chart we will test
@@ -462,6 +485,12 @@ func TestHelmNICTemplateNegative(t *testing.T) {
 			namespace:         "default",
 			expectedErrorMsgs: []string{"controller.appprotect.plmStorage auxiliary values require controller.appprotect.plmStorage.url"},
 		},
+		"runtimeClassNameInvalid": {
+			valuesFile:        "testdata/runtime-class-invalid.yaml",
+			releaseName:       "runtime-class-invalid",
+			namespace:         "default",
+			expectedErrorMsgs: []string{"'/controller/runtimeClassName': got number, want string"},
+		},
 	}
 
 	// Path to the helm chart we will test
@@ -525,5 +554,37 @@ func TestHelmNICNetworkPolicyLegacyValues(t *testing.T) {
 	}
 	if strings.Contains(output, "controller-networkpolicy.yaml") {
 		t.Fatalf("expected controller-networkpolicy.yaml to render empty, rendered output:\n%s", output)
+	}
+}
+
+// TestHelmNICTLSPassthroughHashedSocketNamesLegacyValues renders the chart with legacy values
+// that omit controller.tlsPassthroughHashedSocketNames, the state a release ends up in on
+// `helm upgrade --reuse-values` from a version that predates the value. An empty
+// -tls-passthrough-hashed-socket-names= fails flag parsing and crash-loops the controller.
+func TestHelmNICTLSPassthroughHashedSocketNamesLegacyValues(t *testing.T) {
+	t.Parallel()
+
+	helmChartPath, err := filepath.Abs("../nginx-ingress")
+	if err != nil {
+		t.Fatal("Failed to open helm chart path ../nginx-ingress")
+	}
+
+	options := helmOptions{
+		namespace:   "default",
+		valuesFiles: []string{"testdata/tls-passthrough-hashed-socket-names-legacy-values.yaml"},
+	}
+
+	// The values.schema.json types tlsPassthroughHashedSocketNames as "boolean" and rejects an
+	// explicit null; the real --reuse-values path skips this check because the key is simply absent.
+	output, err := renderTemplateE(helmChartPath, "tls-passthrough-legacy-values", options, "--skip-schema-validation")
+	if err != nil {
+		t.Fatalf("helm template must succeed when controller.tlsPassthroughHashedSocketNames is absent, got: %v", err)
+	}
+
+	if !strings.Contains(output, "-enable-tls-passthrough=true") {
+		t.Fatalf("expected TLS Passthrough to be enabled, rendered output:\n%s", output)
+	}
+	if strings.Contains(output, "-tls-passthrough-hashed-socket-names") {
+		t.Fatalf("expected -tls-passthrough-hashed-socket-names to be omitted so the binary default applies, rendered output:\n%s", output)
 	}
 }

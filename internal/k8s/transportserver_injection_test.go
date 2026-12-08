@@ -137,7 +137,7 @@ func TestTransportServerCannotInjectConfiguration(t *testing.T) {
 					isPlus, field.name, err)
 				continue
 			}
-			if err := validation.NewTransportServerValidator(false, false, isPlus).ValidateTransportServer(benign); err != nil {
+			if err := validation.NewTransportServerValidator(false, false, isPlus, true).ValidateTransportServer(benign); err != nil {
 				t.Errorf("plus=%v field=%s: the benign value %q is rejected at admission, so the fixture is wrong: %v",
 					isPlus, field.name, field.benignValue(), err)
 				continue
@@ -159,7 +159,7 @@ func TestTransportServerCannotInjectConfiguration(t *testing.T) {
 					bySchema++
 					continue
 				}
-				if validation.NewTransportServerValidator(false, false, isPlus).ValidateTransportServer(ts) != nil {
+				if validation.NewTransportServerValidator(false, false, isPlus, true).ValidateTransportServer(ts) != nil {
 					byValidation++
 					continue
 				}

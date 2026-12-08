@@ -1,4 +1,5 @@
 name: Update Docker Images
+run-name: ${{ inputs.dry_run && '[DRY RUN] ' || '' }}Update Docker Images, triggered from ${{ github.event_name }} by @${{ github.actor }}
 
 on:
   schedule:
@@ -35,6 +36,8 @@ jobs:
       matrix: ${{ steps.kic.outputs.matrix }}
       lts_patch_matrix: ${{ steps.kic.outputs.lts_patch_matrix }}
       lts_release_matrix: ${{ steps.kic.outputs.lts_release_matrix }}
+      lts_external_matrix: ${{ steps.kic.outputs.lts_external_matrix }}
+      release_tags: ${{ steps.kic.outputs.release_tags }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +58,8 @@ jobs:
           echo "date=${date}" >> $GITHUB_OUTPUT
           short="${tag%.*}"
           echo "short=$short" >> $GITHUB_OUTPUT
+          # A manual dispatch for an older version must not move X.Y or latest backwards.
+          ./.github/scripts/variables.sh release_tags "${tag}" "${date}" >> $GITHUB_OUTPUT
           echo "matrix=$(cat .github/data/patch-images.json | jq -c)" >> $GITHUB_OUTPUT
           # Get the latest r* release for the last 3 LTS years via shared variables script.
           # "2028-lts-r2" "2027-lts-r4" "2026-lts-r4" -> ["2028-lts-r2", "2027-lts-r4", "2026-lts-r4"]
@@ -66,6 +71,9 @@ jobs:
           # build lts_release_matrix: [{tag: "2028-lts-r2", branch: "release-2028-lts"}, ...]
           lts_release_matrix=$(echo "$lts_tags" | jq -c '[.[] | {tag: ., branch: ("release-" + (split("-r")[0]))}]')
           echo "lts_release_matrix=$lts_release_matrix" >> $GITHUB_OUTPUT
+          # Each LTS tag is published to the NGINX registry floating and dated, so older patched images stay reachable.
+          lts_external_matrix=$(echo "$lts_release_matrix" | jq -c --arg date "$date" '[.[] | (. + {target: .tag}), (. + {target: (.tag + "-" + $date)})]')
+          echo "lts_external_matrix=$lts_external_matrix" >> $GITHUB_OUTPUT
           cat $GITHUB_OUTPUT
 
   patch-images:
@@ -84,6 +92,7 @@ jobs:
       ic_version: ${{ needs.variables.outputs.tag }}
       target_image: ${{ matrix.target_image }}
       target_tag: ${{ matrix.source_os == 'debian' && format('{0}-{1}', needs.variables.outputs.tag, needs.variables.outputs.date) || format('{0}-{1}-{2}', needs.variables.outputs.tag, needs.variables.outputs.date, matrix.source_os) }}
+      dry_run: ${{ inputs.dry_run || false }}
     permissions:
       contents: read
       id-token: write
@@ -116,11 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag:
-          - "${{ needs.variables.outputs.tag }}"
-          - "${{ needs.variables.outputs.short_tag }}"
-          - "${{ needs.variables.outputs.tag }}-${{ needs.variables.outputs.date }}"
-          - "latest"
+        tag: ${{ fromJSON(needs.variables.outputs.release_tags) }}
     if: github.repository == 'nginx/kubernetes-ingress'
     uses: ./.github/workflows/oss-release.yml
     with:
@@ -145,18 +150,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag:
-          - "${{ needs.variables.outputs.tag }}"
-          - "${{ needs.variables.outputs.short_tag }}"
-          - "${{ needs.variables.outputs.tag }}-${{ needs.variables.outputs.date }}"
-          - "latest"
+        tag: ${{ fromJSON(needs.variables.outputs.release_tags) }}
     if: github.repository == 'nginx/kubernetes-ingress'
     uses: ./.github/workflows/plus-release.yml
     with:
       nginx_registry: true
       gcr_release_registry: false
-      gcr_mktpl_registry: false
-      az_mktpl_registry: false
       source_tag: "${{ needs.variables.outputs.tag }}-${{ needs.variables.outputs.date }}"
       target_tag: ${{ matrix.tag }}
       branch: "release-${{ needs.variables.outputs.short_tag }}"
@@ -174,8 +173,6 @@ jobs:
     with:
       nginx_registry: false
       gcr_release_registry: true
-      gcr_mktpl_registry: false
-      az_mktpl_registry: false
       source_tag: "${{ needs.variables.outputs.tag }}-${{ needs.variables.outputs.date }}"
       target_tag: "${{ needs.variables.outputs.tag }}-${{ needs.variables.outputs.date }}"
       branch: "release-${{ needs.variables.outputs.short_tag }}"
@@ -214,7 +211,7 @@ jobs:
           pyxis_token: ${{ env.PYXIS_TOKEN }}
           platforms: ""
           preflight_version: 1.22.0 # renovate: datasource=github-releases depName=preflight packageName=redhat-openshift-ecosystem/openshift-preflight
-          submit: ${{ ! inputs.dry_run || true }}
+          submit: ${{ ! inputs.dry_run }}
 
   patch-images-lts:
     name: Patch Images LTS
@@ -232,25 +229,26 @@ jobs:
       ic_version: ${{ matrix.tags }}
       target_image: ${{ matrix.image.target_image }}
       target_tag: ${{ format('{0}-{1}', matrix.tags, needs.variables.outputs.date) }}
+      dry_run: ${{ inputs.dry_run || false }}
     permissions:
       contents: read
       id-token: write
     secrets: inherit
 
   release-plus-external-lts:
-    name: Publish Docker Plus ${{ matrix.tag }}-${{ needs.variables.outputs.date }} to external release Registries
+    name: Publish Docker Plus ${{ matrix.target }} to external release Registries
     if: github.repository == 'nginx/kubernetes-ingress' && (needs.variables.outputs.lts_release_matrix != '[]')
     needs: [variables, patch-images-lts]
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON( needs.variables.outputs.lts_release_matrix ) }}
+        include: ${{ fromJSON( needs.variables.outputs.lts_external_matrix ) }}
     uses: ./.github/workflows/plus-release-lts.yml
     with:
       nginx_registry: true
       gcr_release_registry: false
       source_tag: "${{ matrix.tag }}-${{ needs.variables.outputs.date }}"
-      target_tag: "${{ matrix.tag }}"
+      target_tag: "${{ matrix.target }}"
       branch: "${{ matrix.branch }}"
       dry_run: ${{ inputs.dry_run || false }}
     permissions:
