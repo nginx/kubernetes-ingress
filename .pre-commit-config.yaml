@@ -92,6 +92,15 @@ repos:
         pass_filenames: false
         require_serial: true
 
+      - id: test-variables
+        name: test variables script
+        description: Runs unit tests for the release_tags option of variables.sh.
+        entry: .github/scripts/variables_test.sh
+        language: script
+        files: ^\.github/scripts/variables(_test)?\.sh$
+        pass_filenames: false
+        require_serial: true
+
   - repo: https://github.com/asottile/pyupgrade
     rev: v3.22.0
     hooks:
