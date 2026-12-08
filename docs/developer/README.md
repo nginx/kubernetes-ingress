@@ -3,6 +3,7 @@
 - [Architecture](./architecture.md)
 - [Debugging](./debugging.md)
 - [Image Matrices](./image-matrices.md)
+- [Image Hardening](./image-hardening.md)
 - [Type-Agnostic Kubernetes Secrets](./opaque-secrets-high-level-design.md)
 - [ExternalAuth Response Headers](./external-auth-response-headers-high-level-design.md)
 - [ConnectionLimit Policy](./connection-limit-policy-high-level-design.md)
