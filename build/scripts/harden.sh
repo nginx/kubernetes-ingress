@@ -89,8 +89,9 @@ verify() {
 
     for _b in $_bins; do
         [ -f "$_b" ] || continue
-        # bd-socket-plugin loads its own libraries from /usr/lib64/bd
-        _missing=$(LD_LIBRARY_PATH=/usr/lib64/bd ldd "$_b" 2>/dev/null | grep "not found" || true)
+        # bd-socket-plugin loads its own libraries from /usr/lib64/bd.
+        # glibc ldd prints "=> not found" on stdout, musl prints "Error loading shared library" on stderr.
+        _missing=$(LD_LIBRARY_PATH=/usr/lib64/bd ldd "$_b" 2>&1 | grep -E "=> not found|Error loading shared library" || true)
         if [ -n "$_missing" ]; then
             log "ERROR: $_b is missing libraries:"
             echo "$_missing"
