@@ -1,5 +1,6 @@
-# syntax=docker/dockerfile:1.29
-ARG BUILD_OS=debian-plus
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+ARG BUILD_OS=debian
+
 # renovate: datasource=docker depName=nginx/nginx
 ARG NGINX_OSS_VERSION=1.31.0
 ARG NGINX_PLUS_VERSION=R37.0
