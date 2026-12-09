@@ -360,6 +360,9 @@ and a route with an effective `JWTAuth` policy unless it says otherwise.
 | S17 | **Given** JWT conditions on a route that uses OIDC, **when** the request arrives, **then** it returns `500` and a Warning is emitted (R3). |
 | S18 | **Given** a routing claim and another claim on the same VirtualServer (authorization, rate limit, or another routing condition) that map to the same NGINX variable but are different claim paths (`a.b` and `a_b`, or `Role` and `role`), whichever route comes first, **when** configuration is generated, **then** the route with the routing condition returns `500` with a Warning, the other feature keeps using its own claim and is not rejected, and the rest of the host keeps serving (R10). |
 
+S18 also covers a route matching both `a.b` and `tenant` when a policy already uses `a_b` and no other route uses `tenant`.
+The configuration must load without declaring `tenant` for the rejected route or changing the policy's extraction of `a_b`.
+
 ### Request handling
 
 | ID | Scenario |
@@ -443,7 +446,11 @@ flowchart TD
      policy claim set, so a routing claim never wins deduplication over a
      policy's. A rejected route fails closed as in R3: its entry and target
      locations get `PoliciesErrorReturn` `500` and the VirtualServer gets a
-     Warning. Policies are never affected by routing claims.
+     Warning. On either rejection (R3 or R10), its JWT condition maps read
+     `$uri` and return a constant `0` instead of reading claims. This keeps
+     the match and redirect variables defined without referencing undeclared
+     claims. The `500` is enforced by the entry and targets, not by the maps.
+     Policy maps and other routes keep their original sources.
 - `jwtHeader` and the `$jwt_claim_*` and `$jwt_header_*` variables are used
   directly as map sources (`getNameForSourceForMatchesRouteMapFromCondition`),
   with `jwtHeader: kid` mapped to `$jwt_header_kid`.
@@ -808,7 +815,7 @@ deliberate deviations; the issue is updated to match (see
 | Unit tests for validation, configuration generation and snapshots | Covered: delivery step 3. | S4, S12 to S18, S22 to S27 |
 | CRD and VS/VSR docs list the JWT variables under `condition.variable` (NGINX Plus only) | Covered: step 3 regenerates `docs/crd/`; user docs are a separate PR in `nginx/documentation`, which also covers `jwtClaim` and `jwtHeader`. | — |
 | "No new CRD fields are required on `Condition`" | **Changed:** `jwtClaim` and `jwtHeader` are added. `$jwt_claim_<name>` cannot express nested claims, and a NIC-generated pseudo-variable such as `$jwt_custom_<path>` looks like an NGINX variable but isn't. See [Rejected alternatives](#rejected-alternatives). | S1, S2, S23 |
-| Expected configuration: `auth_jwt` added to the entry location, which keeps `rewrite ^ $vs_…_matches_N last;` | **Changed:** `rewrite ... last` leaves the location in the REWRITE phase, so the entry's `auth_jwt` never runs and the map evaluates unverified claims. JWT routes use `try_files` after ACCESS instead. See [Why validate first](#why-validate-first). | S1, S8, S25 |
+| Expected configuration: `auth_jwt` added to the entry location, which keeps `rewrite ^ $vs_…_matches_N last;` | **Changed:** `rewrite ... last` leaves the location in the REWRITE phase, so the entry's `auth_jwt` never runs and the map evaluates unverified claims. JWT routes use `internal_redirect` after ACCESS instead. See [Why validate first](#why-validate-first). | S1, S8, S25 |
 
 ### #6829 requirements
 
