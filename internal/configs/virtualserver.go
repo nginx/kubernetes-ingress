@@ -892,7 +892,7 @@ func (vsc *virtualServerConfigurator) GenerateVirtualServerConfig(
 			if routeHasJWTConditions(r) {
 				jwtRoutes, internalRedirectLocations = vsc.addJWTRoutingRoute(jwtRoutes, cfg, r.Path, vsEx.VirtualServer,
 					routePoliciesCfg, policiesCfg, generateErrorPages(errorPages.index, errorPages.pages), dosRouteCfg, r.AddHeaderInherit,
-					internalRedirectLocations, locations)
+					internalRedirectLocations, locations, len(maps))
 			} else {
 				internalRedirectLocations = append(internalRedirectLocations, cfg.InternalRedirectLocation)
 			}
@@ -1131,7 +1131,7 @@ func (vsc *virtualServerConfigurator) GenerateVirtualServerConfig(
 				if routeHasJWTConditions(r) {
 					jwtRoutes, internalRedirectLocations = vsc.addJWTRoutingRoute(jwtRoutes, cfg, r.Path, vsr,
 						routePoliciesCfg, policiesCfg, generateErrorPages(errorPages.index, errorPages.pages), dosRouteCfg, addHeaderInherit,
-						internalRedirectLocations, locations)
+						internalRedirectLocations, locations, len(maps))
 				} else {
 					internalRedirectLocations = append(internalRedirectLocations, cfg.InternalRedirectLocation)
 				}
@@ -1172,6 +1172,7 @@ func (vsc *virtualServerConfigurator) GenerateVirtualServerConfig(
 	// R10: routing claims register after every policy, and render after every policy claim set.
 	authJWTClaimSets = append(authJWTClaimSets,
 		vsc.registerJWTRoutingClaims(jwtRoutes, jwtClaims, internalRedirectLocations, locations)...)
+	stubRejectedJWTMaps(jwtRoutes, maps)
 
 	// generate config for ACME challenge routes. No policies, error pages or snippets are applied,
 	// so the ACME server can always reach the solver.
@@ -1726,6 +1727,8 @@ type jwtRoutingRoute struct {
 	path        string
 	owner       runtime.Object
 	claimSets   []version2.AuthJWTClaimSet
+	mapStart    int
+	mapEnd      int
 	entryIndex  int
 	targetIndex []int
 	// failed is set when the route already fails closed (R3), so its claims are not registered.
@@ -1820,12 +1823,14 @@ func failJWTRoutingRoute(r *jwtRoutingRoute, internalRedirectLocations []version
 func (vsc *virtualServerConfigurator) addJWTRoutingRoute(
 	routes []jwtRoutingRoute, cfg routingCfg, routePath string, owner runtime.Object,
 	route, spec policiesCfg, errorPages []version2.ErrorPage, dos *version2.Dos, addHeaderInherit string,
-	internalRedirectLocations []version2.InternalRedirectLocation, locations []version2.Location,
+	internalRedirectLocations []version2.InternalRedirectLocation, locations []version2.Location, mapEnd int,
 ) ([]jwtRoutingRoute, []version2.InternalRedirectLocation) {
 	r := jwtRoutingRoute{
 		path:       routePath,
 		owner:      owner,
 		claimSets:  cfg.AuthJWTClaimSets,
+		mapStart:   mapEnd - len(cfg.Maps),
+		mapEnd:     mapEnd,
 		entryIndex: len(internalRedirectLocations),
 	}
 	for i := range cfg.Locations {
@@ -1866,6 +1871,21 @@ func (vsc *virtualServerConfigurator) registerJWTRoutingClaims(routes []jwtRouti
 		claimSets = append(claimSets, r.claimSets...)
 	}
 	return claimSets
+}
+
+// NGINX resolves map sources at config load, even when the entry always returns 500.
+func stubRejectedJWTMaps(routes []jwtRoutingRoute, maps []version2.Map) {
+	for _, r := range routes {
+		if !r.failed {
+			continue
+		}
+		for i := r.mapStart; i < r.mapEnd; i++ {
+			if strings.HasPrefix(maps[i].Source, "$jwt_") {
+				maps[i].Source = "$uri"
+				maps[i].Parameters = []version2.Parameter{{Value: "default", Result: "0"}}
+			}
+		}
+	}
 }
 
 func addPoliciesCfgToLocations(cfg policiesCfg, locations []version2.Location) {
