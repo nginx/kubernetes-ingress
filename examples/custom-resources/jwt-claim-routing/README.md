@@ -15,7 +15,9 @@ the policy's `authorization` rules have passed.
 
 1. Run `make secrets` command to generate the necessary secrets for the example.
 1. Follow the [installation](https://docs.nginx.com/nginx-ingress-controller/install/manifests)
-   instructions to deploy the Ingress Controller with NGINX Plus.
+   instructions to deploy the Ingress Controller with NGINX Plus. Use a controller build **and** matching
+   VirtualServer and VirtualServerRoute CRDs that support `jwtClaim` and `jwtHeader`. If testing the PR stack,
+   use the templates layer or later; the examples layer alone does not implement routing.
 1. Save the public IP address of the Ingress Controller into a shell variable:
 
     ```console
