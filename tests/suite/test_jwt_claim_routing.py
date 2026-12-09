@@ -186,7 +186,10 @@ class TestJWTClaimRouting:
         self.apply_vs(kube_apis, setup, vs)
         url = setup.backend_1_url
 
-        if not with_spec_limit:
+        if with_spec_limit:
+            # The readiness probe consumed the entry's 1r/s allowance before JWT authentication.
+            wait_before_test(2)
+        else:
             for _ in range(3):
                 assert self.get(setup, url, "forged-premium").status_code == 401
         assert self.get(setup, url, "staff").status_code == 200
