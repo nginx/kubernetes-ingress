@@ -5,15 +5,13 @@ A cluster admin applies the CRDs and deployments/rbac/nic-tenant-aggregate.yaml,
 installMode=platform release per tenant. Each tenant release is then installed by a namespace admin,
 impersonated with helm --kube-as-user, who holds only the built-in "admin" role in the tenant's namespaces.
 
-The Helm unit tests in charts/tests check what the chart renders. These tests check what only a real
-cluster can: that a namespace admin can install the tenant chart, that the API server rejects what a
-namespace admin isn't allowed to do, and that the tenant Roles are enough for NIC to serve traffic.
+The Helm unit tests in charts/tests check what the chart renders. These tests check that a namespace
+admin can manage a release of the main chart with installMode=tenant and --skip-crds on install,
+that the API server enforces the installer's permissions, and that NIC serves only tenant traffic.
 """
 
-import os
 import shutil
 import subprocess
-import tempfile
 import time
 
 import pytest
@@ -37,9 +35,8 @@ from suite.utils.resources_utils import (
 PLATFORM_NAMESPACE = "tenant-platform"
 TENANT_RELEASE = "nic"
 SERVICE_ACCOUNT = "nic"
-TENANT_CHART_NAME = "nginx-ingress-tenant"
-# The tenant chart's full name for release "nic" is "nic-nginx-ingress-tenant".
-TENANT_SERVICE = f"{TENANT_RELEASE}-{TENANT_CHART_NAME}-controller"
+TENANT_FULLNAME = f"{TENANT_RELEASE}-nginx-ingress"
+TENANT_SERVICE = f"{TENANT_FULLNAME}-controller"
 AGGREGATE_MANIFEST = f"{DEPLOYMENTS}/rbac/nic-tenant-aggregate.yaml"
 AGGREGATE_CLUSTER_ROLE = "nginx-ingress-tenant-aggregate"
 NIC_CRDS = [
@@ -55,7 +52,6 @@ NIC_CRDS = [
 TENANTS = {
     "a": {"user": "tenant-a-admin", "namespaces": ["tenant-a", "tenant-a-apps"], "ingress_class": "tenant-a"},
     "b": {"user": "tenant-b-admin", "namespaces": ["tenant-b"], "ingress_class": "tenant-b"},
-    # Used only by the failure scenarios; never gets a working release.
     "c": {"user": "tenant-c-admin", "namespaces": ["tenant-c"], "ingress_class": "tenant-c"},
 }
 
@@ -68,9 +64,8 @@ class HelmResult:
 
 
 class TenantSetup:
-    def __init__(self, cli_arguments, tenant_chart, node_ip):
+    def __init__(self, cli_arguments, node_ip):
         self.cli_arguments = cli_arguments
-        self.tenant_chart = tenant_chart
         self.node_ip = node_ip
         self.http_ports = {}
 
@@ -117,33 +112,6 @@ def wait_until_can_i(cli_arguments, verb, resource, namespace, as_user, timeout=
         time.sleep(2)
 
 
-def build_tenant_chart(directory) -> str:
-    """
-    Package the chart the way .github/workflows/publish-helm.yml does with tenant: true:
-    no CRDs, named nginx-ingress-tenant, and installMode tenant by default.
-    """
-    chart = os.path.join(directory, TENANT_CHART_NAME)
-    # symlinks=True keeps crds as a link, so it can be removed like in the workflow.
-    shutil.copytree(HELM_CHARTS, chart, symlinks=True)
-    crds = os.path.join(chart, "crds")
-    if os.path.islink(crds):
-        os.unlink(crds)
-    else:
-        shutil.rmtree(crds)
-    replace_line(os.path.join(chart, "Chart.yaml"), "name: nginx-ingress", f"name: {TENANT_CHART_NAME}")
-    replace_line(os.path.join(chart, "values.yaml"), "installMode: full", "installMode: tenant")
-    return chart
-
-
-def replace_line(path, old, new) -> None:
-    with open(path) as f:
-        lines = f.read().split("\n")
-    assert lines.count(old) == 1, f"expected exactly one line {old!r} in {path}"
-    lines[lines.index(old)] = new
-    with open(path, "w") as f:
-        f.write("\n".join(lines))
-
-
 def image_values(cli_arguments) -> list:
     """Helm values that run the image under test with the suite's pull policy."""
     repository, tag = cli_arguments["image"].rsplit(":", 1)
@@ -186,8 +154,8 @@ def install_platform(cli_arguments, tenant) -> None:
     assert result.returncode == 0, f"platform release for tenant {tenant} failed: {result.stderr}"
 
 
-def install_tenant(cli_arguments, chart, tenant, watch_namespaces, extra_args=None) -> HelmResult:
-    """Install a tenant release as the tenant's namespace admin."""
+def install_tenant(cli_arguments, tenant, watch_namespaces, *, skip_crds=True, wait=False) -> HelmResult:
+    """Install the main chart in tenant mode as the tenant's namespace admin."""
     t = TENANTS[tenant]
     # --set/--set-string treat "," as a separator between key=value pairs, so a literal "," in a
     # value must be escaped, or Helm reads each namespace after the first as its own bare key.
@@ -195,9 +163,11 @@ def install_tenant(cli_arguments, chart, tenant, watch_namespaces, extra_args=No
     args = [
         "install",
         TENANT_RELEASE,
-        chart,
+        HELM_CHARTS,
         "-n",
         t["namespaces"][0],
+        "--set",
+        "installMode=tenant",
         "--set",
         f"controller.serviceAccount.name={SERVICE_ACCOUNT}",
         "--set",
@@ -205,8 +175,11 @@ def install_tenant(cli_arguments, chart, tenant, watch_namespaces, extra_args=No
         "--set-string",
         f"controller.watchNamespace={watch_namespace_value}",
         *image_values(cli_arguments),
-        *(extra_args or []),
     ]
+    if skip_crds:
+        args.append("--skip-crds")
+    if wait:
+        args.append("--wait")
     return run_helm(cli_arguments, args, as_user=t["user"])
 
 
@@ -255,26 +228,27 @@ def assert_status_stays(req_url, host, expected_status, duration=5, interval=1) 
     isolation check made right after creating that resource could otherwise pass on NGINX's
     default-server response before either controller has reconciled it.
 
-    Tolerates ConnectionError, caused by NGINX reloads, the same way retry_get_until_status_code does.
+    Tolerates transient connection failures and timeouts, but requires at least two matching HTTP responses.
     """
     deadline = time.monotonic() + duration
-    attempts = 0
+    matching_responses = 0
     while True:
-        attempts += 1
         try:
-            resp = requests.get(req_url, headers={"host": host})
+            resp = requests.get(req_url, headers={"host": host}, timeout=5)
             assert resp.status_code == expected_status, (
-                f"expected {expected_status} from {host}, got {resp.status_code} on attempt {attempts} "
+                f"expected {expected_status} from {host}, got {resp.status_code} "
                 f"(observed for {duration}s to allow for a delayed reconciliation)"
             )
-        except requests.exceptions.ConnectionError as e:
-            print(f"Attempt {attempts}: connection dropped during reload ({e})")
-        if time.monotonic() > deadline:
+            matching_responses += 1
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            print(f"Request to {host} failed: {e}")
+        if time.monotonic() >= deadline:
             break
         wait_before_test(interval)
-    if attempts <= 1:
+    if matching_responses < 2:
         pytest.fail(
-            f"only {attempts} request(s) were made to {host} in {duration}s; the observation window is too short"
+            f"expected at least two HTTP {expected_status} responses from {host} in {duration}s, "
+            f"got {matching_responses}"
         )
 
 
@@ -305,7 +279,7 @@ def create_admin_binding(kube_apis, user, namespace) -> None:
 def tenant_setup(request, kube_apis, cli_arguments) -> TenantSetup:
     """
     The platform phase, as cluster admin: NIC CRDs, the tenant aggregate ClusterRole, the tenant namespaces
-    with their admins, and the platform namespace. Also builds the tenant chart.
+    with their admins, and the platform namespace.
     """
     if cli_arguments["ic-type"] == "nginx-plus-ingress":
         pytest.skip("Tenant install tests run with NGINX OSS only")
@@ -318,7 +292,6 @@ def tenant_setup(request, kube_apis, cli_arguments) -> TenantSetup:
     created_crds = []
     created_namespaces = []
     created_aggregate = False
-    tmp = tempfile.mkdtemp()
 
     def fin():
         if skip_teardown:
@@ -353,7 +326,6 @@ def tenant_setup(request, kube_apis, cli_arguments) -> TenantSetup:
             )
         for name in created_crds:
             cleanup_step(f"delete CRD {name}", delete_crd, kube_apis.api_extensions_v1, name)
-        cleanup_step("remove temp chart directory", shutil.rmtree, tmp, ignore_errors=True)
 
     request.addfinalizer(fin)
 
@@ -399,24 +371,24 @@ def tenant_setup(request, kube_apis, cli_arguments) -> TenantSetup:
         wait_until_can_i(cli_arguments, "create", "virtualservers.k8s.nginx.org", t["namespaces"][0], t["user"])
         wait_until_can_i(cli_arguments, "patch", "leases.coordination.k8s.io", t["namespaces"][0], t["user"])
 
-    return TenantSetup(cli_arguments, build_tenant_chart(tmp), cli_arguments["node-ip"])
+    return TenantSetup(cli_arguments, cli_arguments["node-ip"])
 
 
 @pytest.mark.tenant_install
 class TestTenantIsolation:
     """
-    Two tenants, each installed by its own namespace admin with no extra flags, serve only the Ingresses
-    in their own namespaces and with their own IngressClass.
+    Two namespace admins install the main chart in tenant mode with --skip-crds. Each tenant serves
+    only the Ingresses in its own namespaces and with its own IngressClass.
     """
 
     @pytest.fixture(scope="class")
-    def tenants(self, request, kube_apis, tenant_setup) -> TenantSetup:
+    def tenants(self, kube_apis, tenant_setup) -> TenantSetup:
         cli_arguments = tenant_setup.cli_arguments
         watched = {"a": TENANTS["a"]["namespaces"], "b": TENANTS["b"]["namespaces"]}
         for tenant in watched:
             install_platform(cli_arguments, tenant)
-            result = install_tenant(cli_arguments, tenant_setup.tenant_chart, tenant, watched[tenant], ["--wait"])
-            assert result.returncode == 0, f"tenant {tenant} install as {TENANTS[tenant]['user']} failed"
+            result = install_tenant(cli_arguments, tenant, watched[tenant], wait=True)
+            assert result.returncode == 0, f"tenant {tenant} install failed: {result.stderr}"
             tenant_setup.http_ports[tenant] = http_node_port(kube_apis, TENANTS[tenant]["namespaces"][0])
 
         e2e_run_id = generate_e2e_run_id()
@@ -480,33 +452,15 @@ class TestTenantIsolation:
 @pytest.mark.tenant_install
 class TestMainChartTenantModeNeedsCRDRights:
     """
-    The main chart still contains the CRDs, so installing it with installMode=tenant and without --skip-crds
-    attempts the CRD install, which a namespace admin isn't allowed to do. This is why tenants use the
-    nginx-ingress-tenant chart.
+    Without --skip-crds, Helm attempts to create the chart's CRDs even when the platform already
+    installed them. A namespace admin cannot make that request.
     """
 
     def test_crd_install_is_forbidden(self, tenant_setup):
         cli_arguments = tenant_setup.cli_arguments
         t = TENANTS["c"]
         try:
-            result = run_helm(
-                cli_arguments,
-                [
-                    "install",
-                    TENANT_RELEASE,
-                    HELM_CHARTS,
-                    "-n",
-                    t["namespaces"][0],
-                    "--set",
-                    "installMode=tenant",
-                    "--set",
-                    f"controller.serviceAccount.name={SERVICE_ACCOUNT}",
-                    "--set",
-                    f"controller.ingressClass.name={t['ingress_class']}",
-                    *image_values(cli_arguments),
-                ],
-                as_user=t["user"],
-            )
+            result = install_tenant(cli_arguments, "c", t["namespaces"], skip_crds=False)
         finally:
             uninstall(cli_arguments, TENANT_RELEASE, t["namespaces"][0])
         assert result.returncode != 0, "a namespace admin installed the main chart's CRDs"
@@ -526,8 +480,49 @@ class TestTenantInstallNeedsAdminInEveryWatchedNamespace:
         # tenant-c-admin isn't admin in tenant-b.
         watched = [t["namespaces"][0], "tenant-b"]
         try:
-            result = install_tenant(cli_arguments, tenant_setup.tenant_chart, "c", watched)
+            result = install_tenant(cli_arguments, "c", watched)
         finally:
             uninstall(cli_arguments, TENANT_RELEASE, t["namespaces"][0])
         assert result.returncode != 0, "tenant install succeeded in a namespace where the installer isn't admin"
         assert "forbidden" in result.stderr and "roles" in result.stderr and "tenant-b" in result.stderr, result.stderr
+
+
+@pytest.mark.tenant_install
+def test_tenant_admin_can_upgrade_and_uninstall(kube_apis, tenant_setup):
+    cli_arguments = tenant_setup.cli_arguments
+    tenant = TENANTS["c"]
+    namespace = tenant["namespaces"][0]
+    user = tenant["user"]
+    install_platform(cli_arguments, "c")
+    result = install_tenant(cli_arguments, "c", tenant["namespaces"], wait=True)
+    assert result.returncode == 0, result.stderr
+
+    result = run_helm(
+        cli_arguments,
+        [
+            "upgrade",
+            TENANT_RELEASE,
+            HELM_CHARTS,
+            "-n",
+            namespace,
+            "--reuse-values",
+            "--set-string",
+            "controller.config.entries.server-tokens=false",
+            "--wait",
+        ],
+        as_user=user,
+    )
+    assert result.returncode == 0, result.stderr
+    configmap = kube_apis.v1.read_namespaced_config_map(TENANT_FULLNAME, namespace)
+    assert configmap.data["server-tokens"] == "false"
+
+    result = run_helm(cli_arguments, ["uninstall", TENANT_RELEASE, "-n", namespace, "--wait"], as_user=user)
+    assert result.returncode == 0, result.stderr
+    with pytest.raises(ApiException) as exc:
+        kube_apis.v1.read_namespaced_service(TENANT_SERVICE, namespace)
+    assert exc.value.status == 404
+
+    ingress_class = kube_apis.networking_v1.read_ingress_class(tenant["ingress_class"])
+    assert ingress_class.metadata.deletion_timestamp is None
+    reader_binding = kube_apis.rbac_v1.read_cluster_role_binding("platform-c-nginx-ingress-tenant-reader")
+    assert reader_binding.metadata.deletion_timestamp is None
