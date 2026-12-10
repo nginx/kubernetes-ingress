@@ -16,12 +16,12 @@ DOS_REPO					  ?= "pkgs.nginx.com" ## The package repo to install nginx app prot
 F5_REPO_USER                  ?= ## The user for the F5 package repository.
 F5_REPO_TOKEN                 ?= ## The token for the F5 package repository.
 F5_REPO_HOST                  ?= ## The host of the F5 package mirror (Artifactory).
-F5_ALPINE_REPO                ?= alpine-remote ## The Artifactory repository mirroring the Alpine package repos.
-F5_DEBIAN_REPO                ?= debian-remote ## The Artifactory repository mirroring deb.debian.org/debian.
-F5_DEBIAN_SECURITY_REPO       ?= debian-security-remote ## The Artifactory repository mirroring deb.debian.org/debian-security.
-F5_UBI_REPO                   ?= redhat-cbn-ubi-remote ## The Artifactory repository mirroring cdn-ubi.redhat.com.
-F5_EPEL_REPO                  ?= rpm-epel-remote ## The Artifactory repository mirroring the EPEL package repos.
-F5_FEDORA_REPO                ?= fedoraproject-rpm-remote ## The Artifactory repository mirroring dl.fedoraproject.org/pub/epel (epel-release download).
+F5_ALPINE_REPO                ?= nginx-ingress-controller-alpine-virtual ## The Artifactory repository mirroring the Alpine package repos.
+F5_DEBIAN_REPO                ?= nginx-ingress-controller-debian-virtual ## The Artifactory repository mirroring deb.debian.org/debian.
+F5_DEBIAN_SECURITY_REPO       ?= nginx-ingress-controller-debian-security-virtual ## The Artifactory repository mirroring deb.debian.org/debian-security.
+F5_UBI_REPO                   ?= nginx-ingress-controller-redhat-virtual ## The Artifactory repository mirroring cdn-ubi.redhat.com.
+F5_EPEL_REPO                  ?= nginx-ingress-controller-epel-virtual ## The Artifactory repository mirroring the EPEL package repos.
+F5_FEDORA_REPO                ?= nginx-ingress-controller-fedora-virtual ## The Artifactory repository mirroring dl.fedoraproject.org/pub/epel (epel-release download).
 
 # renovate: datasource=docker depName=nginx/nginx
 NGINX_OSS_VERSION             ?= 1.31.11

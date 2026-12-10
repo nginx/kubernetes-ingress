@@ -1,0 +1,151 @@
+name: Push to F5 Registry
+run-name: ${{ inputs.dry_run && '[DRY RUN] ' || '' }}Push NIC ${{ inputs.version }} from ${{ inputs.source_registry }} to F5 registry by @${{ github.actor }}
+
+# Copies prepped images and the staged Helm chart from the staging registry
+# (docker-mgmt-test) to the F5 registry (vars.F5_RELEASE_REGISTRY).
+# Called as a non-blocking leaf job by release-prep*.yml and dispatchable on its own for retries.
+# No `concurrency` block on purpose: a reusable workflow sharing the caller's group would deadlock.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Image tag in the source registry (NIC version or LTS version); reused as the target tag"
+        required: true
+        type: string
+      chart_version:
+        description: "Helm Chart version to copy"
+        required: true
+        type: string
+      lts:
+        description: "LTS release? (Plus images only, LTS image and chart paths)"
+        type: boolean
+        default: false
+      source_registry:
+        description: "Registry to copy from"
+        type: string
+        default: "docker-mgmt-test.nginx.com"
+      dry_run:
+        description: "Dry Run?"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      version:
+        description: "Image tag in the source registry (NIC version or LTS version); reused as the target tag"
+        required: true
+        type: string
+      chart_version:
+        description: "Helm Chart version to copy"
+        required: true
+        type: string
+      lts:
+        description: "LTS release? (Plus images only, LTS image and chart paths)"
+        type: boolean
+        default: false
+      source_registry:
+        description: "Registry to copy from"
+        type: string
+        default: "docker-mgmt-test.nginx.com"
+      dry_run:
+        description: "Dry Run?"
+        type: boolean
+        default: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  push-f5-registry:
+    name: Push Images and Helm Chart to F5 Registry
+    if: github.repository == 'nginx/kubernetes-ingress-internal'
+    runs-on: ${{ vars.RELEASE_RUNNER || 'aw-ubuntu-24.04-amd64' }}
+    permissions:
+      contents: read
+      id-token: write # for getting ID token to login to the source registry
+    env:
+      F5_RELEASE_REGISTRY: ${{ vars.F5_RELEASE_REGISTRY }}
+      SOURCE_REGISTRY: ${{ inputs.source_registry }}
+      VERSION: ${{ inputs.version }}
+      CHART_VERSION: ${{ inputs.chart_version }}
+      IS_LTS: ${{ inputs.lts }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Check target registry is configured
+        run: |
+          if [ -z "${F5_RELEASE_REGISTRY}" ]; then
+            echo "::error::vars.F5_RELEASE_REGISTRY is not set (expected <host>/<repo>)" >&2
+            exit 1
+          fi
+          # login-action needs the bare host, not <host>/<repo>
+          echo "F5_REGISTRY_HOST=${F5_RELEASE_REGISTRY%%/*}" >> "$GITHUB_ENV"
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get Id Token for Source Registry
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        id: idtoken
+        with:
+          script: |
+            let id_token = await core.getIDToken()
+            core.setOutput('id_token', id_token)
+
+      - name: Login to Source Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ inputs.source_registry }}
+          username: ${{ steps.idtoken.outputs.id_token }}
+          password: ${{ github.actor }}
+
+      - name: Setup F5 registry secrets
+        uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730
+        with:
+          client-id: ${{ secrets.AZURE_VAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.NIC_KEYVAULT_NAME }}
+          secret-names: "artifactory-service-user-nic, artifactory-service-user-nic-token"
+          env-names: "F5_REGISTRY_USER, F5_REGISTRY_TOKEN"
+
+      - name: Login to F5 Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.F5_REGISTRY_HOST }}
+          username: ${{ env.F5_REGISTRY_USER }}
+          password: ${{ env.F5_REGISTRY_TOKEN }}
+
+      - name: Push Images to F5 Registry
+        run: |
+          if [ "${IS_LTS}" = "true" ]; then
+            export CONFIG_PATH=.github/config/config-plus-nginx-lts-test
+            # Set here, not in the config: the config is shared with the prep push that reads from the dev registry.
+            export SOURCE_PLUS_IMAGE_PREFIX=nginx-ic/lts/nginx-plus-ingress
+          else
+            export CONFIG_PATH=.github/config/config-prep-nginx-test
+          fi
+          export SOURCE_TAG="${VERSION}"
+          export TARGET_TAG="${VERSION}"
+          # explicit registry args beat TARGET_REGISTRY exported by the config
+          .github/scripts/copy-images.sh "${SOURCE_REGISTRY}" "${F5_RELEASE_REGISTRY}"
+
+      - name: Setup Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3 # renovate: datasource=github-releases depName=helm/helm
+
+      - name: Push Helm Chart to F5 Registry
+        if: ${{ !inputs.dry_run }}
+        run: |
+          if [ "${IS_LTS}" = "true" ]; then
+            chart_path="nginx-ic/lts/helm"
+          else
+            chart_path="nginx-ic/helm"
+          fi
+          helm pull "oci://${SOURCE_REGISTRY}/${chart_path}/nginx-ingress" --version "${CHART_VERSION}"
+          helm push "nginx-ingress-${CHART_VERSION}.tgz" "oci://${F5_RELEASE_REGISTRY}/${chart_path}"
