@@ -24,7 +24,7 @@ F5_EPEL_REPO                  ?= nginx-ingress-controller-epel-virtual ## The Ar
 F5_FEDORA_REPO                ?= nginx-ingress-controller-fedora-virtual ## The Artifactory repository mirroring dl.fedoraproject.org/pub/epel (epel-release download).
 
 # renovate: datasource=docker depName=nginx/nginx
-NGINX_OSS_VERSION             ?= 1.31.10
+NGINX_OSS_VERSION             ?= 1.31.11
 NGINX_PLUS_VERSION            ?= R37.3
 
 NAP_WAF_VERSION               ?= 37.3+5.777
