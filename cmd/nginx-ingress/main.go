@@ -805,15 +805,16 @@ func startChildProcesses(nginxManager nginx.Manager, appProtectV5 bool) childPro
 		nginxManager.AgentStart(agentDone, *agentInstanceGroup)
 	}
 
+	// Shutdown stops a process only if it was started. WAF v5 runs no plugin, and iprepd runs only with IP Intelligence.
 	return childProcesses{
 		nginxDone:      nginxDone,
-		aPPluginEnable: *appProtect,
+		aPPluginEnable: aPPluginDone != nil,
 		aPPluginDone:   aPPluginDone,
 		aPDosEnable:    *appProtectDos,
 		aPDosDone:      aPPDosAgentDone,
 		agentEnable:    *agent,
 		agentDone:      agentDone,
-		ipRepdEnable:   *appProtect && !appProtectV5,
+		ipRepdEnable:   ipRepdDone != nil,
 		ipRepdDone:     ipRepdDone,
 	}
 }

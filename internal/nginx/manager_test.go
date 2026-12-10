@@ -321,3 +321,35 @@ func TestBuildAgentLabels(t *testing.T) {
 		})
 	}
 }
+
+func TestAppProtectDosInstallArgs(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name                          string
+		maxDaemon, maxWorkers, memory int
+		want                          []string
+	}{
+		{name: "defaults", want: nil},
+		{name: "max daemons only", maxDaemon: 2, want: []string{"-d", "2"}},
+		{name: "all limits", maxDaemon: 2, maxWorkers: 4, memory: 512, want: []string{"-d", "2", "-w", "4", "-m", "512"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := appProtectDosInstallArgs(tc.maxDaemon, tc.maxWorkers, tc.memory)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("appProtectDosInstallArgs() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAppProtectDosAgentArgs(t *testing.T) {
+	t.Parallel()
+	if diff := cmp.Diff([]string{"-d", "--standalone"}, appProtectDosAgentArgs(false)); diff != "" {
+		t.Errorf("appProtectDosAgentArgs(false) mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"-d", "--standalone", "--log", "debug"}, appProtectDosAgentArgs(true)); diff != "" {
+		t.Errorf("appProtectDosAgentArgs(true) mismatch (-want +got):\n%s", diff)
+	}
+}
