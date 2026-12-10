@@ -27,6 +27,10 @@ ARG DOCKER_REGISTRY=docker.io
 
 ARG UBI10_PACKAGES_IMAGE=${GHCR_REGISTRY}/nginx/dependencies/nginx-ubi:ubi10@sha256:94dafbf3beec35c54010009aade5ef2c290bc396ce2ca4a494974f26f2fe1898
 
+# Google distroless base for TARGET=distroless, and the Debian 13 package stage that provides its layer (see the end of this file)
+ARG DISTROLESS_BASE_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
+ARG DISTROLESS_OS=distroless-debian
+
 
 ############################################# External dependency images #############################################
 FROM ${DOCKER_REGISTRY}/library/golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS golang-builder
@@ -34,6 +38,7 @@ FROM ${GHCR_REGISTRY}/nginx/alpine-fips:0.6.0-alpine3.24@sha256:2122f993efed0ba1
 FROM ${UBI10_PACKAGES_IMAGE} AS ubi10-packages
 FROM ${DOCKER_REGISTRY}/redhat/ubi10-minimal:10.3-1794499233@sha256:fb2f7f857cc60d88e3fad19da505083a682ca4569d7b55a61f64aaa43641f741 AS ubi-minimal
 FROM ${DOCKER_REGISTRY}/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 AS busybox-musl
+FROM ${DISTROLESS_BASE_IMAGE} AS distroless-base
 FROM ${DOCKER_REGISTRY}/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS alpine-base
 
 ############################################# NGINX repo keys, .repo files, and helper scripts #############################################
@@ -94,6 +99,7 @@ ADD --link --chown=101:0 --chmod=0755 build/scripts/agent.sh agent.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/f5-repo.sh f5-repo.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/ubi-setup.sh ubi-setup.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/ubi-clean.sh ubi-clean.sh
+ADD --link --chown=101:0 --chmod=0755 build/scripts/distroless-layer.sh distroless-layer.sh
 
 # Startup is non-deterministic between NGINX Plus reporting usage and licence reporter initialising. This
 # is a workaround to attribute the installation to nic even if licence reporter isn't ready yet.
@@ -1245,3 +1251,208 @@ FROM common AS download
 LABEL org.nginx.kic.image.build.version="binaries"
 
 COPY --link --from=kic --chown=101:0 /nginx-ingress /
+
+
+############################################# Google distroless — Debian 13 package stages #############################################
+# Throwaway stages that install NGINX's packages with apt. Nothing ships from them: distroless-layer copies their files, and the
+# libraries Google's base doesn't have, onto the unmodified base. They don't reuse the Debian NIC image stages above.
+# Used as: DISTROLESS_OS=distroless-debian | distroless-debian-plus | distroless-debian-plus-nap-v5-agent | distroless-debian-plus-nap-dos
+FROM ${DOCKER_REGISTRY}/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS distroless-debian-base
+ARG F5_REPO_HOST
+ARG F5_DEBIAN_REPO
+ARG F5_DEBIAN_SECURITY_REPO
+
+RUN --mount=type=bind,from=nginx-files,src=nginx_signing.key,target=/tmp/nginx_signing.key \
+	--mount=type=bind,from=nginx-files,src=f5-repo.sh,target=/usr/local/bin/f5-repo.sh \
+	--mount=type=bind,from=alpine-base,src=/etc/ssl/certs/ca-certificates.crt,target=/tmp/ca.crt \
+	--mount=type=secret,id=f5-repo-user,env=F5_REPO_USER,required=false \
+	--mount=type=secret,id=f5-repo-token,env=F5_REPO_TOKEN,required=false \
+	f5-repo.sh setup \
+	&& apt-get update \
+	&& apt-get install --no-install-recommends --no-install-suggests -y ca-certificates gpg libcap2-bin \
+	&& groupadd --system --gid 101 nginx \
+	&& useradd --system --gid nginx --no-create-home --home-dir /nonexistent --comment "nginx user" --shell /bin/false --uid 101 nginx \
+	&& gpg --dearmor -o /usr/share/keyrings/nginx-archive-keyring.gpg /tmp/nginx_signing.key \
+	&& f5-repo.sh restore \
+	&& rm -rf /var/lib/apt/lists/*
+
+
+FROM distroless-debian-base AS distroless-debian
+ARG OSS_PACKAGE_REPO
+ARG NGINX_OSS_VERSION
+ARG AGENT_V3_VERSION
+ARG F5_REPO_HOST
+ARG F5_DEBIAN_REPO
+ARG F5_DEBIAN_SECURITY_REPO
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644,required=false \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644,required=false \
+	--mount=type=bind,from=nginx-files,src=agent.sh,target=/usr/local/bin/agent.sh \
+	--mount=type=bind,from=nginx-files,src=f5-repo.sh,target=/usr/local/bin/f5-repo.sh \
+	--mount=type=secret,id=f5-repo-user,env=F5_REPO_USER,required=false \
+	--mount=type=secret,id=f5-repo-token,env=F5_REPO_TOKEN,required=false \
+	f5-repo.sh setup \
+	&& printf '%s\n' \
+		"deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${OSS_PACKAGE_REPO}/nginx/mainline/debian trixie nginx" \
+		"deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${OSS_PACKAGE_REPO}/nginx-agent/debian trixie agent" \
+		> /etc/apt/sources.list.d/nginx.list \
+	&& if [ -s /etc/ssl/nginx/nginx-repo.crt ]; then \
+		printf 'Acquire::https::%s::SslCert "/etc/ssl/nginx/nginx-repo.crt";\nAcquire::https::%s::SslKey "/etc/ssl/nginx/nginx-repo.key";\n' \
+			"${OSS_PACKAGE_REPO}" "${OSS_PACKAGE_REPO}" > /etc/apt/apt.conf.d/90oss-nginx; \
+	fi \
+	&& printf 'Package: *\nPin: origin %s\nPin-Priority: 900\n' "${OSS_PACKAGE_REPO}" > /etc/apt/preferences.d/99nginx \
+	&& apt-get update \
+	&& apt-get install --no-install-recommends --no-install-suggests -y \
+		nginx=${NGINX_OSS_VERSION}* \
+		nginx-module-njs=${NGINX_OSS_VERSION}* \
+		nginx-module-otel=${NGINX_OSS_VERSION}* \
+		nginx-module-xslt=${NGINX_OSS_VERSION}* \
+		nginx-module-geoip=${NGINX_OSS_VERSION}* \
+		nginx-module-acme=${NGINX_OSS_VERSION}* \
+		nginx-module-image-filter=${NGINX_OSS_VERSION}* \
+		nginx-agent=${AGENT_V3_VERSION}* \
+	&& agent.sh \
+	&& f5-repo.sh restore \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/nginx.list /etc/apt/preferences.d/99nginx /etc/apt/apt.conf.d/90oss-nginx
+
+
+FROM distroless-debian-base AS distroless-debian-plus
+ARG AGENT_V3_VERSION
+ARG F5_REPO_HOST
+ARG F5_DEBIAN_REPO
+ARG F5_DEBIAN_SECURITY_REPO
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644 \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644 \
+	--mount=type=bind,from=nginx-files,src=90pkgs-nginx,target=/etc/apt/apt.conf.d/90pkgs-nginx \
+	--mount=type=bind,from=nginx-files,src=debian-plus-13.sources,target=/tmp/nginx-plus.sources \
+	--mount=type=bind,from=nginx-files,src=debian-agent-13.sources,target=/tmp/nginx-agent.sources \
+	--mount=type=bind,from=nginx-files,src=tracking.info,target=/tmp/tracking.info \
+	--mount=type=bind,from=nginx-files,src=agent.sh,target=/usr/local/bin/agent.sh \
+	--mount=type=bind,from=nginx-files,src=f5-repo.sh,target=/usr/local/bin/f5-repo.sh \
+	--mount=type=secret,id=f5-repo-user,env=F5_REPO_USER,required=false \
+	--mount=type=secret,id=f5-repo-token,env=F5_REPO_TOKEN,required=false \
+	f5-repo.sh setup \
+	&& cp /tmp/nginx-plus.sources /tmp/nginx-agent.sources /etc/apt/sources.list.d/ \
+	&& apt-get update \
+	&& apt-get install --no-install-recommends --no-install-suggests -y \
+		nginx-plus nginx-plus-module-njs nginx-plus-module-otel nginx-plus-module-fips-check nginx-agent=${AGENT_V3_VERSION}* \
+	&& mkdir -p /etc/nginx/reporting \
+	&& cp /tmp/tracking.info /etc/nginx/reporting/tracking.info \
+	&& agent.sh \
+	&& f5-repo.sh restore \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/nginx-plus.sources /etc/apt/sources.list.d/nginx-agent.sources
+
+
+FROM distroless-debian-plus AS distroless-debian-plus-nap-v5-agent
+ARG NAP_WAF_VERSION
+ARG NAP_WAF_PLUGIN_VERSION
+ARG F5_REPO_HOST
+ARG F5_DEBIAN_REPO
+ARG F5_DEBIAN_SECURITY_REPO
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644 \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644 \
+	--mount=type=bind,from=nginx-files,src=90pkgs-nginx,target=/etc/apt/apt.conf.d/90pkgs-nginx \
+	--mount=type=bind,from=nginx-files,src=nap-waf-v5-13.sources,target=/tmp/app-protect.sources \
+	--mount=type=bind,from=nginx-files,src=nap-waf.sh,target=/usr/local/bin/nap-waf.sh \
+	--mount=type=bind,from=nginx-files,src=f5-repo.sh,target=/usr/local/bin/f5-repo.sh \
+	--mount=type=secret,id=f5-repo-user,env=F5_REPO_USER,required=false \
+	--mount=type=secret,id=f5-repo-token,env=F5_REPO_TOKEN,required=false \
+	f5-repo.sh setup \
+	&& cp /tmp/app-protect.sources /etc/apt/sources.list.d/ \
+	&& apt-get update \
+	&& apt-get install --no-install-recommends --no-install-suggests -y \
+		app-protect-module-plus=${NAP_WAF_VERSION}* \
+		nginx-plus-module-appprotect=${NAP_WAF_VERSION}* \
+		app-protect-plugin=${NAP_WAF_PLUGIN_VERSION}* \
+	&& nap-waf.sh \
+	&& f5-repo.sh restore \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/app-protect.sources
+
+
+FROM distroless-debian-plus AS distroless-debian-plus-nap-dos
+ARG F5_REPO_HOST
+ARG F5_DEBIAN_REPO
+ARG F5_DEBIAN_SECURITY_REPO
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644 \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644 \
+	--mount=type=bind,from=nginx-files,src=90pkgs-nginx,target=/etc/apt/apt.conf.d/90pkgs-nginx \
+	--mount=type=bind,from=nginx-files,src=nap-dos-13.sources,target=/tmp/app-protect-dos.sources \
+	--mount=type=bind,from=nginx-files,src=nap-dos.sh,target=/usr/local/bin/nap-dos.sh \
+	--mount=type=bind,from=nginx-files,src=f5-repo.sh,target=/usr/local/bin/f5-repo.sh \
+	--mount=type=secret,id=f5-repo-user,env=F5_REPO_USER,required=false \
+	--mount=type=secret,id=f5-repo-token,env=F5_REPO_TOKEN,required=false \
+	f5-repo.sh setup \
+	&& cp /tmp/app-protect-dos.sources /etc/apt/sources.list.d/ \
+	&& apt-get update \
+	&& apt-get install --no-install-recommends --no-install-suggests -y app-protect-dos nginx-plus-module-appprotectdos \
+	&& nap-dos.sh \
+	&& f5-repo.sh restore \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/app-protect-dos.sources
+
+
+############################################# distroless-nic — NIC binary and setup in the package stage #############################################
+# Runs common.sh as the Debian images do, so the layer gets the same templates, directories, owners and file capabilities.
+FROM ${DISTROLESS_OS} AS distroless-nic
+ARG DISTROLESS_OS
+
+COPY --link --chown=101:0 nginx-ingress /
+RUN --mount=type=bind,target=/code \
+	--mount=type=bind,from=nginx-files,src=common.sh,target=/usr/local/bin/common.sh \
+	BUILD_OS=${DISTROLESS_OS} common.sh \
+	&& setcap 'cap_net_bind_service=+ep' /nginx-ingress \
+	&& setcap -v 'cap_net_bind_service=+ep' /nginx-ingress
+
+
+############################################# distroless-layer — the one layer added to Google's base #############################################
+# Runs on the build platform and only reads the target platform's files; see build/scripts/distroless-layer.sh.
+FROM --platform=$BUILDPLATFORM ${DOCKER_REGISTRY}/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS distroless-layer
+ARG F5_REPO_HOST
+ARG F5_DEBIAN_REPO
+ARG F5_DEBIAN_SECURITY_REPO
+
+RUN --mount=type=bind,from=nginx-files,src=f5-repo.sh,target=/usr/local/bin/f5-repo.sh \
+	--mount=type=bind,from=alpine-base,src=/etc/ssl/certs/ca-certificates.crt,target=/tmp/ca.crt \
+	--mount=type=secret,id=f5-repo-user,env=F5_REPO_USER,required=false \
+	--mount=type=secret,id=f5-repo-token,env=F5_REPO_TOKEN,required=false \
+	f5-repo.sh setup \
+	&& apt-get update \
+	&& apt-get install --no-install-recommends --no-install-suggests -y binutils libcap2-bin \
+	&& f5-repo.sh restore \
+	&& rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=distroless-nic,target=/src \
+	--mount=type=bind,from=distroless-base,target=/base \
+	--mount=type=bind,from=nginx-files,src=distroless-layer.sh,target=/usr/local/bin/distroless-layer.sh \
+	distroless-layer.sh /src /base /layer
+
+
+############################################# distroless — NIC on Google's distroless base #############################################
+# Base:    gcr.io/distroless/cc-debian13:nonroot, unmodified (no shell, no package manager)
+# Adds:    one layer from distroless-layer; the only base files it replaces are /etc/passwd and /etc/group (adds nginx, 101)
+FROM distroless-base AS distroless
+ARG DISTROLESS_OS
+ARG IC_VERSION
+ARG TARGETPLATFORM
+
+ENV BUILD_OS=${DISTROLESS_OS}
+
+COPY --link --from=distroless-layer /layer/ /
+
+# The :nonroot base sets WORKDIR /home/nonroot (0700, uid 65532); NIC reads its templates relative to /.
+WORKDIR /
+
+EXPOSE 80 443
+
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/nginx-ingress"]
+# 101 is nginx
+USER 101
+
+LABEL org.opencontainers.image.version="${IC_VERSION}" \
+	org.opencontainers.image.documentation=https://docs.nginx.com/nginx-ingress-controller \
+	org.opencontainers.image.vendor="NGINX Inc <kubernetes@nginx.com>" \
+	org.nginx.kic.image.build.target="${TARGETPLATFORM}" \
+	org.nginx.kic.image.build.os="${DISTROLESS_OS}" \
+	org.nginx.kic.image.build.version="local"

@@ -393,6 +393,35 @@ debian-image-nap-dos-plus-agent: build ## Create Docker image for Ingress Contro
 		--build-arg NAP_WAF_IPI_VERSION=$(NAP_WAF_IPI_VERSION) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
+###### NIC on Google distroless (gcr.io/distroless/cc-debian13) ######
+# The image is Google's unmodified base plus one layer built from Debian 13 packages; it has no shell. Uses the binary from `make build`.
+DISTROLESS_DOCKER_CMD = docker build --platform linux/$(strip $(ARCH)) $(strip $(DOCKER_BUILD_OPTIONS)) --target distroless -f build/Dockerfile -t $(BUILD_IMAGE) .
+
+.PHONY: distroless-image
+distroless-image: build ## Create Docker image for Ingress Controller (Google distroless with NGINX)
+	$(DISTROLESS_DOCKER_CMD) $(OSS_ARGS) --build-arg DISTROLESS_OS=distroless-debian \
+		--build-arg OSS_PACKAGE_REPO=$(OSS_REPO) \
+		--build-arg NGINX_OSS_VERSION=$(NGINX_OSS_VERSION) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: distroless-image-plus
+distroless-image-plus: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus)
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: distroless-image-nap-v5-plus-agent
+distroless-image-nap-v5-plus-agent: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus, NGINX App Protect WAFv5 and Agent v3)
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-nap-v5-agent \
+		--build-arg WAF_PACKAGE_REPO=$(WAF_REPO) \
+		--build-arg NAP_WAF_VERSION=$(NAP_WAF_VERSION) \
+		--build-arg NAP_WAF_PLUGIN_VERSION=$(NAP_WAF_PLUGIN_VERSION) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: distroless-image-dos-plus
+distroless-image-dos-plus: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus, NGINX App Protect DoS and Agent v3)
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-nap-dos \
+		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
 .PHONY: ubi-image-plus
 ubi-image-plus: build ## Create Docker image for Ingress Controller (UBI with NGINX Plus)
 	$(DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=ubi-10-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION) --build-arg UBI10_PACKAGES_IMAGE=$(UBI10_PACKAGES_IMAGE)
