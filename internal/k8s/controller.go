@@ -540,6 +540,7 @@ func NewLoadBalancerController(input NewLoadBalancerControllerInput) *LoadBalanc
 		keyFunc:                keyFunc,
 		confClient:             input.ConfClient,
 		hasCorrectIngressClass: lbc.HasCorrectIngressClass,
+		recorder:               lbc.recorder,
 		logger:                 lbc.Logger,
 	}
 
@@ -1194,6 +1195,9 @@ func (lbc *LoadBalancerController) updateAllConfigs() {
 
 	if lbc.configMap != nil {
 		cfgParams, isNGINXConfigValid = configs.ParseConfigMap(ctx, lbc.configMap, lbc.isNginxPlus, lbc.appProtectEnabled, lbc.appProtectDosEnabled, lbc.configuration.isTLSPassthroughEnabled, lbc.configuration.isDirectiveAutoadjustEnabled, lbc.configuration.snippetsEnabled, lbc.recorder)
+		if !lbc.reportSkippedExternalStatusAddresses() {
+			isNGINXConfigValid = false
+		}
 	}
 	if lbc.mgmtConfigMap != nil && lbc.isNginxPlus {
 		parsedMGMTParams, hasWarnings, err := configs.ParseMGMTConfigMap(ctx, lbc.mgmtConfigMap, lbc.recorder)

@@ -145,3 +145,35 @@ func renderTemplate(t *testing.T, chartDir, releaseName string, opts helmOptions
 
 	return output
 }
+
+// renderNotes returns the rendered NOTES.txt of the chart. `helm template` never renders NOTES.txt, so it runs
+// `helm install --dry-run=client`, which needs no cluster.
+func renderNotes(t *testing.T, chartDir, releaseName string, opts helmOptions) string {
+	t.Helper()
+
+	args := []string{"install", releaseName, chartDir, "--dry-run=client"}
+	if opts.namespace != "" {
+		args = append(args, "--namespace", opts.namespace)
+	}
+	for _, valuesFile := range opts.valuesFiles {
+		absValuesFile, err := filepath.Abs(valuesFile)
+		if err != nil {
+			t.Fatalf("values file %q: %v", valuesFile, err)
+		}
+		args = append(args, "-f", absValuesFile)
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(t.Context(), "helm", args...) //nolint:gosec // G204: runs helm with arguments built by the test
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("helm install --dry-run=client %s: %v; %s", releaseName, err, trimTrailingNewline(stderr.String()))
+	}
+
+	_, notes, found := strings.Cut(strings.ReplaceAll(stdout.String(), "\r\n", "\n"), "\nNOTES:\n")
+	if !found {
+		t.Fatalf("helm install --dry-run=client %s printed no NOTES:\n%s", releaseName, stdout.String())
+	}
+	return notes
+}

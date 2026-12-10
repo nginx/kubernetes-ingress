@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,7 +17,10 @@ import (
 	api_v1 "k8s.io/api/core/v1"
 	networking "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	typednetworking "k8s.io/client-go/kubernetes/typed/networking/v1"
+	"k8s.io/client-go/tools/record"
+	netutils "k8s.io/utils/net"
 
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
@@ -24,25 +28,33 @@ import (
 )
 
 // statusUpdater reports Ingress, VirtualServer and VirtualServerRoute status information via the kubernetes
-// API. For external information, it primarily reports the IP or host of the LoadBalancer Service exposing the
-// Ingress Controller, or an external IP specified in the ConfigMap.
+// API. For external information, it reports the addresses specified in the ConfigMap, or the IP or host of the
+// Service exposing the Ingress Controller, or the IP of the BIG-IP system from the IngressLink.
 type statusUpdater struct {
-	client                   kubernetes.Interface
-	namespace                string
-	externalServiceName      string
-	externalStatusAddress    string
-	externalServiceAddresses []string
-	externalServicePorts     string
-	bigIPAddress             string
-	bigIPPorts               string
-	externalEndpoints        []conf_v1.ExternalEndpoint
-	status                   []networking.IngressLoadBalancerIngress
-	statusInitialized        bool
-	keyFunc                  func(obj interface{}) (string, error)
-	namespacedInformers      *nsregistry.Registry[namespacedInformer]
-	confClient               k8s_nginx.Interface
-	hasCorrectIngressClass   func(interface{}) bool
-	logger                   *slog.Logger
+	client              kubernetes.Interface
+	namespace           string
+	externalServiceName string
+	// externalStatusAddressSet is true while the ConfigMap has the external-status-address key, even with no valid address.
+	externalStatusAddressSet     bool
+	externalStatusAddresses      []string
+	externalStatusAddressSkipped []string
+	// externalStatusAddressSyncedLast is true when the latest address change came from the ConfigMap. See statusAddressSource.
+	externalStatusAddressSyncedLast bool
+	externalServiceAddresses        []string
+	externalServicePorts            string
+	warnedExternalIPs               []string
+	bigIPAddress                    string
+	bigIPPorts                      string
+	externalEndpoints               []conf_v1.ExternalEndpoint
+	status                          []networking.IngressLoadBalancerIngress
+	statusInitialized               bool
+	loggedStatusSource              string
+	keyFunc                         func(obj interface{}) (string, error)
+	namespacedInformers             *nsregistry.Registry[namespacedInformer]
+	confClient                      k8s_nginx.Interface
+	hasCorrectIngressClass          func(interface{}) bool
+	recorder                        record.EventRecorder
+	logger                          *slog.Logger
 }
 
 func (su *statusUpdater) UpdateExternalEndpointsForResources(resource []Resource) error {
@@ -275,32 +287,131 @@ func getExternalServiceAddress(svc *api_v1.Service) []string {
 	return addresses
 }
 
-// SaveStatusFromExternalStatus saves the status from a string.
-// For use with the external-status-address ConfigMap setting.
-// This method does not update ingress status - statusUpdater.UpdateIngressStatus must be called separately.
-func (su *statusUpdater) SaveStatusFromExternalStatus(externalStatusAddress string) {
-	su.externalStatusAddress = externalStatusAddress
-	if externalStatusAddress == "" {
-		// if external-status-address was removed from configMap
-
-		// fall back on external service if it exists
-		if len(su.externalServiceAddresses) > 0 {
-			su.saveStatus(su.externalServiceAddresses)
-			su.externalEndpoints = su.generateExternalEndpointsFromStatus(su.status)
-			return
+// parseExternalStatusAddress parses the value of the external-status-address ConfigMap key, a comma-separated list
+// of IP addresses and DNS names. It returns the addresses in order without duplicates, and the entries that are
+// neither, which NIC skips.
+func parseExternalStatusAddress(value string) (addresses []string, skipped []string) {
+	for _, entry := range strings.Split(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
 		}
-
-		// fall back on IngressLink if it exists
-		if su.bigIPAddress != "" {
-			su.saveStatus([]string{su.bigIPAddress})
-			su.externalEndpoints = su.generateExternalEndpointsFromStatus(su.status)
-			return
+		address, ok := parseStatusAddress(entry)
+		if !ok {
+			skipped = append(skipped, entry)
+			continue
+		}
+		if !slices.Contains(addresses, address) {
+			addresses = append(addresses, address)
 		}
 	}
-	ips := []string{}
-	ips = append(ips, su.externalStatusAddress)
-	su.saveStatus(ips)
+	return addresses, skipped
+}
+
+// parseStatusAddress returns the address to report for an entry of external-status-address, or false if the entry
+// is neither an IP address nor a DNS name. It lowercases DNS names and strips a trailing dot, because the API server
+// accepts only DNS-1123 subdomains in Ingress status, and rejects names that parse as IP addresses, like 010.0.0.1.
+func parseStatusAddress(entry string) (string, bool) {
+	if net.ParseIP(entry) != nil {
+		return entry, true
+	}
+	hostname := strings.ToLower(strings.TrimSuffix(entry, "."))
+	if len(validation.IsDNS1123Subdomain(hostname)) > 0 || netutils.ParseIPSloppy(hostname) != nil {
+		return "", false
+	}
+	return hostname, true
+}
+
+const (
+	statusSourceConfigMap   = "the external-status-address ConfigMap key"
+	statusSourceIngressLink = "the IngressLink"
+)
+
+// statusAddressSource returns the addresses to report in resource status and where they come from. The
+// external-status-address ConfigMap key takes precedence over the Service and the IngressLink, which can't both be
+// set. It returns no addresses when no source has any.
+func (su *statusUpdater) statusAddressSource() ([]string, string) {
+	switch {
+	case len(su.externalStatusAddresses) > 0:
+		return su.externalStatusAddresses, statusSourceConfigMap
+	case len(su.externalServiceAddresses) > 0:
+		return su.externalServiceAddresses, fmt.Sprintf("Service %s/%s", su.namespace, su.externalServiceName)
+	case su.bigIPAddress != "":
+		return []string{su.bigIPAddress}, statusSourceIngressLink
+	case su.externalStatusAddressSet && su.externalStatusAddressSyncedLast:
+		// Earlier versions reported one empty entry when external-status-address had no address and no other source
+		// had one, until the Service or IngressLink changed. Keep it, because tools such as Argo CD consider an
+		// Ingress healthy only when its status has an entry.
+		return []string{""}, statusSourceConfigMap
+	default:
+		return nil, ""
+	}
+}
+
+// updateStatus recomputes the status and the external endpoints from the address sources, so that they don't
+// depend on the order in which NIC processes the ConfigMap, the Service and the IngressLink.
+// This method does not update resource status - statusUpdater.UpdateIngressStatus must be called separately.
+func (su *statusUpdater) updateStatus() {
+	addresses, source := su.statusAddressSource()
+	su.saveStatus(addresses)
 	su.externalEndpoints = su.generateExternalEndpointsFromStatus(su.status)
+	su.logStatusSource(addresses, source)
+}
+
+// logStatusSource logs which addresses NIC reports and where they come from, when either changes.
+func (su *statusUpdater) logStatusSource(addresses []string, source string) {
+	var msg string
+	switch {
+	case source == "":
+		msg = "No address to report in resource status"
+	case len(addresses) == 1 && addresses[0] == "":
+		msg = fmt.Sprintf("Reporting an empty address in resource status: %s has no valid address, and no other source has one", source)
+	default:
+		msg = fmt.Sprintf("Reporting %s from %s in resource status", strings.Join(addresses, ", "), source)
+		if source == statusSourceConfigMap {
+			if len(su.externalServiceAddresses) > 0 {
+				msg += fmt.Sprintf(", instead of %s from Service %s/%s", strings.Join(su.externalServiceAddresses, ", "), su.namespace, su.externalServiceName)
+			} else if su.bigIPAddress != "" {
+				msg += fmt.Sprintf(", instead of %s from %s", su.bigIPAddress, statusSourceIngressLink)
+			}
+		}
+	}
+	if msg == su.loggedStatusSource {
+		return
+	}
+	su.loggedStatusSource = msg
+	nl.Info(su.logger, msg)
+}
+
+// SaveStatusFromExternalStatus saves the addresses from the external-status-address ConfigMap key.
+// This method does not update ingress status - statusUpdater.UpdateIngressStatus must be called separately.
+func (su *statusUpdater) SaveStatusFromExternalStatus(externalStatusAddress string) {
+	addresses, skipped := parseExternalStatusAddress(externalStatusAddress)
+	if len(addresses) == 0 && len(skipped) == 1 && !strings.Contains(externalStatusAddress, ",") {
+		// Earlier versions reported a single value as is, and VirtualServer status accepts any value, so a value
+		// that isn't an IP address or a DNS name can work for VirtualServers. Keep reporting it.
+		nl.Warnf(su.logger, "external-status-address %q is not an IP address or a DNS name: NGINX Ingress Controller reports it as before, but the Kubernetes API rejects it in Ingress status", skipped[0])
+		addresses, skipped = skipped, nil
+	}
+	su.externalStatusAddressSet = true
+	su.externalStatusAddresses = addresses
+	su.externalStatusAddressSkipped = skipped
+	su.externalStatusAddressSyncedLast = true
+	su.updateStatus()
+}
+
+// ClearStatusFromExternalStatus forgets the external-status-address addresses, so that status falls back to the
+// Service or the IngressLink. Call it when the ConfigMap has no external-status-address key or was deleted.
+// This method does not update ingress status - statusUpdater.UpdateIngressStatus must be called separately.
+func (su *statusUpdater) ClearStatusFromExternalStatus() {
+	if !su.externalStatusAddressSet {
+		return
+	}
+	su.externalStatusAddressSet = false
+	su.externalStatusAddresses = nil
+	su.externalStatusAddressSkipped = nil
+	su.externalStatusAddressSyncedLast = false
+	su.updateStatus()
 }
 
 // ClearStatusFromExternalService clears the saved status from the External Service
@@ -311,44 +422,54 @@ func (su *statusUpdater) ClearStatusFromExternalService() {
 // SaveStatusFromExternalService saves the external IP or address from the service.
 // This method does not update ingress status - UpdateIngressStatus must be called separately.
 func (su *statusUpdater) SaveStatusFromExternalService(svc *api_v1.Service) {
-	ips := getExternalServiceAddress(svc)
-	su.externalServiceAddresses = ips
-	ports := getExternalServicePorts(svc)
-	su.externalServicePorts = ports
-	if su.externalStatusAddress != "" {
-		nl.Info(su.logger, "skipping external service address/ports - external-status-address is set and takes precedence")
-		return
-	}
-	su.saveStatus(ips)
-	su.externalEndpoints = su.generateExternalEndpointsFromStatus(su.status)
+	su.warnAboutExternalIPs(svc)
+	su.externalServiceAddresses = getExternalServiceAddress(svc)
+	su.externalServicePorts = getExternalServicePorts(svc)
+	su.externalStatusAddressSyncedLast = false
+	su.updateStatus()
 }
 
+// warnAboutExternalIPs logs a warning and records an event on the Service when it sets spec.externalIPs, which
+// Kubernetes deprecated. It warns once for each change of the addresses, not on every sync.
+func (su *statusUpdater) warnAboutExternalIPs(svc *api_v1.Service) {
+	var ips []string
+	if svc != nil && svc.Spec.Type != api_v1.ServiceTypeExternalName {
+		ips = svc.Spec.ExternalIPs
+	}
+	if slices.Equal(ips, su.warnedExternalIPs) {
+		return
+	}
+	su.warnedExternalIPs = slices.Clone(ips)
+	if len(ips) == 0 {
+		return
+	}
+	msg := fmt.Sprintf("Service %s/%s sets spec.externalIPs (%s). Kubernetes deprecated spec.externalIPs in 1.36, "+
+		"and from Kubernetes 1.40 kube-proxy stops routing traffic sent to these addresses by default. "+
+		"Expose NGINX Ingress Controller through a LoadBalancer or NodePort Service, or host ports, instead, "+
+		"and set the addresses clients use in the external-status-address ConfigMap key to report them in resource status",
+		svc.Namespace, svc.Name, strings.Join(ips, ", "))
+	nl.Warn(su.logger, msg)
+	if su.recorder != nil {
+		su.recorder.Event(svc, api_v1.EventTypeWarning, nl.EventReasonDeprecated, msg)
+	}
+}
+
+// SaveStatusFromIngressLink saves the IP of the BIG-IP system from the IngressLink.
+// This method does not update ingress status - UpdateIngressStatus must be called separately.
 func (su *statusUpdater) SaveStatusFromIngressLink(ip string) {
 	su.bigIPAddress = ip
 	su.bigIPPorts = "[80,443]"
-
-	if su.externalStatusAddress != "" {
-		nl.Info(su.logger, "skipping IngressLink address - external-status-address is set and takes precedence")
-		return
-	}
-
-	ips := []string{su.bigIPAddress}
-	su.saveStatus(ips)
-	su.externalEndpoints = su.generateExternalEndpointsFromStatus(su.status)
+	su.externalStatusAddressSyncedLast = false
+	su.updateStatus()
 }
 
+// ClearStatusFromIngressLink clears the saved status from the IngressLink.
+// This method does not update ingress status - UpdateIngressStatus must be called separately.
 func (su *statusUpdater) ClearStatusFromIngressLink() {
 	su.bigIPAddress = ""
 	su.bigIPPorts = ""
-
-	if su.externalStatusAddress != "" {
-		nl.Info(su.logger, "skipping IngressLink address - external-status-address is set and takes precedence")
-		return
-	}
-
-	ips := []string{}
-	su.saveStatus(ips)
-	su.externalEndpoints = su.generateExternalEndpointsFromStatus(su.status)
+	su.externalStatusAddressSyncedLast = false
+	su.updateStatus()
 }
 
 func (su *statusUpdater) retryUpdateTransportServerStatus(tsCopy *conf_v1.TransportServer) error {

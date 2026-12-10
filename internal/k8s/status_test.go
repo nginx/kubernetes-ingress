@@ -1,11 +1,13 @@
 package k8s
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 )
 
 func TestUpdateTransportServerStatus(t *testing.T) {
@@ -430,13 +433,14 @@ func TestStatusUpdateWithExternalStatusAndExternalService(t *testing.T) {
 
 	l := slog.New(nic_glog.New(io.Discard, &nic_glog.Options{Level: levels.LevelInfo}))
 	su := statusUpdater{
-		client:                fakeClient,
-		namespace:             "namespace",
-		externalServiceName:   "service-name",
-		externalStatusAddress: "123.123.123.123",
-		namespacedInformers:   registryFrom(nsi),
-		keyFunc:               cache.DeletionHandlingMetaNamespaceKeyFunc,
-		logger:                l,
+		client:                   fakeClient,
+		namespace:                "namespace",
+		externalServiceName:      "service-name",
+		externalStatusAddressSet: true,
+		externalStatusAddresses:  []string{"123.123.123.123"},
+		namespacedInformers:      registryFrom(nsi),
+		keyFunc:                  cache.DeletionHandlingMetaNamespaceKeyFunc,
+		logger:                   l,
 	}
 	err = su.ClearIngressStatus(ing)
 	if err != nil {
@@ -549,12 +553,11 @@ func TestStatusUpdateWithExternalStatusAndIngressLink(t *testing.T) {
 
 	l := slog.New(nic_glog.New(io.Discard, &nic_glog.Options{Level: levels.LevelInfo}))
 	su := statusUpdater{
-		client:                fakeClient,
-		namespace:             "namespace",
-		externalStatusAddress: "",
-		namespacedInformers:   registryFrom(nsi),
-		keyFunc:               cache.DeletionHandlingMetaNamespaceKeyFunc,
-		logger:                l,
+		client:              fakeClient,
+		namespace:           "namespace",
+		namespacedInformers: registryFrom(nsi),
+		keyFunc:             cache.DeletionHandlingMetaNamespaceKeyFunc,
+		logger:              l,
 	}
 
 	su.SaveStatusFromIngressLink("3.3.3.3")
@@ -1232,5 +1235,367 @@ func TestFormatReferencedBy(t *testing.T) {
 				t.Errorf("formatReferencedBy() = %q, want %q", got, tc.expected)
 			}
 		})
+	}
+}
+
+func newAddressTestStatusUpdater(recorder record.EventRecorder, logOutput io.Writer) *statusUpdater {
+	return &statusUpdater{
+		namespace:           "nginx-ingress",
+		externalServiceName: "nginx-ingress",
+		recorder:            recorder,
+		logger:              slog.New(nic_glog.New(logOutput, &nic_glog.Options{Level: levels.LevelInfo})),
+	}
+}
+
+func newTestExternalService(externalIPs []string, loadBalancerIPs ...string) *v1.Service {
+	svc := &v1.Service{
+		ObjectMeta: meta_v1.ObjectMeta{Namespace: "nginx-ingress", Name: "nginx-ingress"},
+		Spec: v1.ServiceSpec{
+			Type:        v1.ServiceTypeLoadBalancer,
+			ExternalIPs: externalIPs,
+			Ports: []v1.ServicePort{
+				{Port: 80, TargetPort: intstr.FromInt32(80)},
+				{Port: 443, TargetPort: intstr.FromInt32(443)},
+			},
+		},
+	}
+	for _, ip := range loadBalancerIPs {
+		svc.Status.LoadBalancer.Ingress = append(svc.Status.LoadBalancer.Ingress, v1.LoadBalancerIngress{IP: ip})
+	}
+	return svc
+}
+
+// statusAddressList returns the IP or hostname of each status entry.
+func statusAddressList(status []networking.IngressLoadBalancerIngress) []string {
+	addresses := []string{}
+	for _, s := range status {
+		addresses = append(addresses, s.IP+s.Hostname)
+	}
+	return addresses
+}
+
+func assertStatusAddresses(t *testing.T, su *statusUpdater, want ...string) {
+	t.Helper()
+	if want == nil {
+		want = []string{}
+	}
+	if diff := cmp.Diff(want, statusAddressList(su.status)); diff != "" {
+		t.Errorf("status addresses mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(want, statusAddressList(endpointsAsStatus(su.externalEndpoints))); diff != "" {
+		t.Errorf("external endpoint addresses mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func endpointsAsStatus(endpoints []conf_v1.ExternalEndpoint) []networking.IngressLoadBalancerIngress {
+	var status []networking.IngressLoadBalancerIngress
+	for _, e := range endpoints {
+		status = append(status, networking.IngressLoadBalancerIngress{IP: e.IP, Hostname: e.Hostname})
+	}
+	return status
+}
+
+func TestParseExternalStatusAddress(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		value         string
+		wantAddresses []string
+		wantSkipped   []string
+	}{
+		{
+			name:          "single address",
+			value:         "1.1.1.1",
+			wantAddresses: []string{"1.1.1.1"},
+		},
+		{
+			name:          "list with whitespace and empty entries",
+			value:         " 1.1.1.1 ,, 2001:db8::1 ,lb.example.com,",
+			wantAddresses: []string{"1.1.1.1", "2001:db8::1", "lb.example.com"},
+		},
+		{
+			name:          "hostname is lowercased and loses a trailing dot",
+			value:         "LB.Example.com.",
+			wantAddresses: []string{"lb.example.com"},
+		},
+		{
+			name:          "duplicates are dropped",
+			value:         "1.1.1.1, lb.example.com, 1.1.1.1, LB.example.com",
+			wantAddresses: []string{"1.1.1.1", "lb.example.com"},
+		},
+		{
+			name:          "entries that are neither IP addresses nor DNS names are skipped",
+			value:         "1.1.1.1, my_lb.example.com, lb.example.com:443, 010.0.0.1, https://lb.example.com",
+			wantAddresses: []string{"1.1.1.1"},
+			wantSkipped:   []string{"my_lb.example.com", "lb.example.com:443", "010.0.0.1", "https://lb.example.com"},
+		},
+		{
+			name:  "whitespace only",
+			value: "  ",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			addresses, skipped := parseExternalStatusAddress(tc.value)
+			if diff := cmp.Diff(tc.wantAddresses, addresses); diff != "" {
+				t.Errorf("parseExternalStatusAddress(%q) addresses mismatch (-want +got):\n%s", tc.value, diff)
+			}
+			if diff := cmp.Diff(tc.wantSkipped, skipped); diff != "" {
+				t.Errorf("parseExternalStatusAddress(%q) skipped mismatch (-want +got):\n%s", tc.value, diff)
+			}
+		})
+	}
+}
+
+func TestExternalStatusAddressListIsReportedWithServicePorts(t *testing.T) {
+	t.Parallel()
+	wantStatus := []networking.IngressLoadBalancerIngress{{IP: "1.1.1.1"}, {Hostname: "lb.example.com"}, {IP: "2001:db8::1"}}
+	wantEndpoints := []conf_v1.ExternalEndpoint{
+		{IP: "1.1.1.1", Ports: "[80,443]"},
+		{Hostname: "lb.example.com", Ports: "[80,443]"},
+		{IP: "2001:db8::1", Ports: "[80,443]"},
+	}
+	// The ports must not depend on whether NIC processes the ConfigMap or the Service first.
+	for _, configMapFirst := range []bool{true, false} {
+		su := newAddressTestStatusUpdater(nil, io.Discard)
+		if configMapFirst {
+			su.SaveStatusFromExternalStatus("1.1.1.1, lb.example.com, 2001:db8::1")
+			su.SaveStatusFromExternalService(newTestExternalService(nil, "2.2.2.2"))
+		} else {
+			su.SaveStatusFromExternalService(newTestExternalService(nil, "2.2.2.2"))
+			su.SaveStatusFromExternalStatus("1.1.1.1, lb.example.com, 2001:db8::1")
+		}
+		if diff := cmp.Diff(wantStatus, su.status); diff != "" {
+			t.Errorf("configMapFirst=%v: status mismatch (-want +got):\n%s", configMapFirst, diff)
+		}
+		if diff := cmp.Diff(wantEndpoints, su.externalEndpoints); diff != "" {
+			t.Errorf("configMapFirst=%v: external endpoints mismatch (-want +got):\n%s", configMapFirst, diff)
+		}
+	}
+}
+
+func TestClearStatusFromExternalStatusFallsBack(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		setup  func(su *statusUpdater)
+		wantIP []string
+	}{
+		{
+			name:   "to the Service",
+			setup:  func(su *statusUpdater) { su.SaveStatusFromExternalService(newTestExternalService(nil, "2.2.2.2")) },
+			wantIP: []string{"2.2.2.2"},
+		},
+		{
+			name:   "to the IngressLink",
+			setup:  func(su *statusUpdater) { su.SaveStatusFromIngressLink("3.3.3.3") },
+			wantIP: []string{"3.3.3.3"},
+		},
+		{
+			name:  "to no address",
+			setup: func(*statusUpdater) {},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			su := newAddressTestStatusUpdater(nil, io.Discard)
+			tc.setup(su)
+			su.SaveStatusFromExternalStatus("1.1.1.1")
+			assertStatusAddresses(t, su, "1.1.1.1")
+
+			su.ClearStatusFromExternalStatus()
+			assertStatusAddresses(t, su, tc.wantIP...)
+			if !su.statusInitialized {
+				t.Error("statusInitialized = false, want true so that NIC removes the address it reported")
+			}
+		})
+	}
+}
+
+func TestClearStatusFromExternalStatusWithoutKeyLeavesStatusUnset(t *testing.T) {
+	t.Parallel()
+	su := newAddressTestStatusUpdater(nil, io.Discard)
+
+	su.ClearStatusFromExternalStatus()
+
+	if su.statusInitialized {
+		t.Error("statusInitialized = true, want false: NIC must not start writing Ingress status when no address source was ever set")
+	}
+}
+
+func TestExternalStatusAddressKeepsEarlierBehavior(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		steps       func(su *statusUpdater)
+		wantStatus  []networking.IngressLoadBalancerIngress
+		wantSkipped []string
+	}{
+		{
+			name:       "a single value that isn't an IP address or a DNS name is reported as is",
+			steps:      func(su *statusUpdater) { su.SaveStatusFromExternalStatus("my_lb.example.com") },
+			wantStatus: []networking.IngressLoadBalancerIngress{{Hostname: "my_lb.example.com"}},
+		},
+		{
+			name: "a list with no valid entry falls back to the Service",
+			steps: func(su *statusUpdater) {
+				su.SaveStatusFromExternalService(newTestExternalService(nil, "2.2.2.2"))
+				su.SaveStatusFromExternalStatus("my_lb.example.com, lb.example.com:443")
+			},
+			wantStatus:  []networking.IngressLoadBalancerIngress{{IP: "2.2.2.2"}},
+			wantSkipped: []string{"my_lb.example.com", "lb.example.com:443"},
+		},
+		{
+			name:       "an empty value with no other address reports one empty entry",
+			steps:      func(su *statusUpdater) { su.SaveStatusFromExternalStatus("") },
+			wantStatus: []networking.IngressLoadBalancerIngress{{}},
+		},
+		{
+			name: "the empty entry goes when the Service changes",
+			steps: func(su *statusUpdater) {
+				su.SaveStatusFromExternalStatus("")
+				su.SaveStatusFromExternalService(newTestExternalService(nil))
+			},
+			wantStatus: []networking.IngressLoadBalancerIngress{},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			su := newAddressTestStatusUpdater(nil, io.Discard)
+			tc.steps(su)
+			if diff := cmp.Diff(tc.wantStatus, su.status); diff != "" {
+				t.Errorf("status mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.wantSkipped, su.externalStatusAddressSkipped); diff != "" {
+				t.Errorf("skipped entries mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestSaveStatusFromExternalServiceWarnsAboutExternalIPsOnChange(t *testing.T) {
+	t.Parallel()
+	recorder := record.NewFakeRecorder(10)
+	var logs bytes.Buffer
+	su := newAddressTestStatusUpdater(recorder, &logs)
+	externalName := &v1.Service{
+		ObjectMeta: meta_v1.ObjectMeta{Namespace: "nginx-ingress", Name: "nginx-ingress"},
+		Spec:       v1.ServiceSpec{Type: v1.ServiceTypeExternalName, ExternalName: "lb.example.com", ExternalIPs: []string{"6.6.6.6"}},
+	}
+	steps := []struct {
+		svc        *v1.Service
+		wantEvents int
+	}{
+		{svc: newTestExternalService([]string{"6.6.6.6"}, "5.5.5.5"), wantEvents: 1},
+		{svc: newTestExternalService([]string{"6.6.6.6"}, "5.5.5.5"), wantEvents: 0},
+		{svc: newTestExternalService([]string{"6.6.6.6", "7.7.7.7"}, "5.5.5.5"), wantEvents: 1},
+		{svc: newTestExternalService(nil, "5.5.5.5"), wantEvents: 0},
+		{svc: newTestExternalService([]string{"6.6.6.6"}), wantEvents: 1},
+		{svc: nil, wantEvents: 0},
+		{svc: externalName, wantEvents: 0},
+	}
+	for i, step := range steps {
+		su.SaveStatusFromExternalService(step.svc)
+		if events := drainRecorderEvents(recorder); len(events) != step.wantEvents {
+			t.Errorf("step %d: got events %q, want %d", i, events, step.wantEvents)
+		}
+	}
+	if got := strings.Count(logs.String(), "sets spec.externalIPs"); got != 3 {
+		t.Errorf("got %d externalIPs warnings in the logs, want 3:\n%s", got, logs.String())
+	}
+}
+
+func TestSaveStatusFromExternalServiceKeepsReportingExternalIPs(t *testing.T) {
+	t.Parallel()
+	recorder := record.NewFakeRecorder(10)
+	su := newAddressTestStatusUpdater(recorder, io.Discard)
+
+	su.SaveStatusFromExternalService(newTestExternalService([]string{"6.6.6.6"}, "5.5.5.5"))
+
+	assertStatusAddresses(t, su, "5.5.5.5", "6.6.6.6")
+	events := drainRecorderEvents(recorder)
+	if len(events) != 1 || !strings.HasPrefix(events[0], "Warning Deprecated Service nginx-ingress/nginx-ingress sets spec.externalIPs (6.6.6.6)") {
+		t.Errorf("got events %q, want one Deprecated warning for the Service", events)
+	}
+}
+
+func TestStatusSourceIsLoggedOnChange(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	su := newAddressTestStatusUpdater(nil, &logs)
+	svc := newTestExternalService(nil, "2.2.2.2")
+
+	su.SaveStatusFromExternalService(svc)
+	su.SaveStatusFromExternalService(svc)
+	su.SaveStatusFromExternalStatus("1.1.1.1")
+	su.SaveStatusFromExternalService(svc)
+	su.SaveStatusFromExternalStatus("1.1.1.1")
+	su.ClearStatusFromExternalStatus()
+
+	want := []string{
+		"Reporting 2.2.2.2 from Service nginx-ingress/nginx-ingress in resource status",
+		"Reporting 1.1.1.1 from the external-status-address ConfigMap key in resource status, instead of 2.2.2.2 from Service nginx-ingress/nginx-ingress",
+		"Reporting 2.2.2.2 from Service nginx-ingress/nginx-ingress in resource status",
+	}
+	var got []string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if _, msg, found := strings.Cut(line, "] "); found && strings.HasPrefix(msg, "Reporting ") {
+			got = append(got, msg)
+		}
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("status source logs mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestSyncConfigMapUpdatesExternalStatusAddress(t *testing.T) {
+	t.Parallel()
+	lbc := newBatchTestLBC(t, newRecordingBatchManager())
+	lbc.ctx = context.Background()
+	recorder := record.NewFakeRecorder(100)
+	lbc.recorder = recorder
+	lbc.nginxConfigMapName = "nginx-ingress/nginx-config"
+	lbc.configMapLister = storeToConfigMapLister{Store: cache.NewStore(cache.MetaNamespaceKeyFunc)}
+	lbc.statusUpdater = newAddressTestStatusUpdater(recorder, io.Discard)
+	lbc.statusUpdater.SaveStatusFromExternalService(newTestExternalService(nil, "2.2.2.2"))
+	cm := &v1.ConfigMap{
+		ObjectMeta: meta_v1.ObjectMeta{Namespace: "nginx-ingress", Name: "nginx-config"},
+		Data:       map[string]string{"external-status-address": "1.1.1.1, my_lb.example.com"},
+	}
+	syncTask := task{Kind: configMap, Key: "nginx-ingress/nginx-config"}
+
+	mustSyncConfigMap(t, lbc, syncTask, func(s cache.Store) error { return s.Add(cm) })
+	assertStatusAddresses(t, lbc.statusUpdater, "1.1.1.1")
+	assertEvents(t, drainRecorderEvents(recorder),
+		"Warning InvalidValue ConfigMap nginx-ingress/nginx-config: invalid entries in 'external-status-address': my_lb.example.com, each entry must be an IP address or a DNS name, ignoring them",
+		"Warning UpdatedWithError ConfigMap nginx-ingress/nginx-config updated with errors. Ignoring invalid values")
+
+	withoutKey := cm.DeepCopy()
+	delete(withoutKey.Data, "external-status-address")
+	mustSyncConfigMap(t, lbc, syncTask, func(s cache.Store) error { return s.Update(withoutKey) })
+	assertStatusAddresses(t, lbc.statusUpdater, "2.2.2.2")
+	assertEvents(t, drainRecorderEvents(recorder), "Normal Updated ConfigMap nginx-ingress/nginx-config updated without error")
+
+	mustSyncConfigMap(t, lbc, syncTask, func(s cache.Store) error { return s.Update(cm) })
+	assertStatusAddresses(t, lbc.statusUpdater, "1.1.1.1")
+	mustSyncConfigMap(t, lbc, syncTask, func(s cache.Store) error { return s.Delete(cm) })
+	assertStatusAddresses(t, lbc.statusUpdater, "2.2.2.2")
+}
+
+func mustSyncConfigMap(t *testing.T, lbc *LoadBalancerController, syncTask task, change func(cache.Store) error) {
+	t.Helper()
+	if err := change(lbc.configMapLister.Store); err != nil {
+		t.Fatalf("changing the ConfigMap store: %v", err)
+	}
+	lbc.syncConfigMap(syncTask)
+}
+
+func assertEvents(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("events mismatch (-want +got):\n%s", diff)
 	}
 }
