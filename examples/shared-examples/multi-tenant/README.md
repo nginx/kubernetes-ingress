@@ -81,8 +81,10 @@ installing:
 for ns in team-a team-a-apps; do kubectl auth can-i create roles -n "$ns" --as team-a-admin; done
 ```
 
-Then install each team's release as its admin. `--skip-crds` is required: the CRDs are a platform
-prerequisite, and a namespace admin can't install them.
+Then install each team's release as its admin using the same `nginx-ingress` chart. The values files
+set `installMode: tenant` to render only namespaced resources. Pass `--skip-crds` on install,
+including when `helm upgrade --install` creates a release. Helm otherwise attempts to create the
+chart's CRDs before rendering templates, even when the platform admin has already installed them.
 
 ```console
 helm install nic charts/nginx-ingress -n team-a --skip-crds --kube-as-user team-a-admin \

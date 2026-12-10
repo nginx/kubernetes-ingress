@@ -4,7 +4,6 @@ package test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -926,112 +925,6 @@ func TestHelmNICTenantRoleIsSubsetOfFullRBAC(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestHelmNICTenantChartPackaging packages the chart the way publish-helm.yml does for
-// nginx-ingress-tenant, and checks the result: no CRDs, installMode tenant by default,
-// and any other installMode rejected.
-func TestHelmNICTenantChartPackaging(t *testing.T) {
-	t.Parallel()
-
-	chartDir := copyChartWithCRDs(t)
-	if !strings.Contains(helmShowCRDs(t, chartDir), "kind: CustomResourceDefinition") {
-		t.Fatal("copied chart has no CRDs before repackaging")
-	}
-
-	// The same edits as the Package step of .github/workflows/publish-helm.yml with tenant: true.
-	if err := os.Remove(filepath.Join(chartDir, "crds")); err != nil {
-		t.Fatal(err)
-	}
-	replaceLine(t, filepath.Join(chartDir, "Chart.yaml"), "name: nginx-ingress", "name: nginx-ingress-tenant")
-	replaceLine(t, filepath.Join(chartDir, "values.yaml"), "installMode: full", "installMode: tenant")
-
-	if crds := helmShowCRDs(t, chartDir); strings.TrimSpace(crds) != "" {
-		t.Errorf("tenant chart contains CRDs:\n%s", crds)
-	}
-
-	// Rendered without setting installMode, the packaged default must be tenant mode.
-	output := renderTemplate(t, chartDir, "nic", helmOptions{namespace: "team-a"},
-		"--set", "controller.serviceAccount.name=nic")
-	for _, m := range parseManifests(t, output) {
-		if clusterScopedKinds[m.Kind] {
-			t.Errorf("tenant chart with default values rendered cluster-scoped %s %q", m.Kind, m.Metadata.Name)
-		}
-	}
-	if !strings.Contains(output, "- -watch-namespace=team-a") {
-		t.Errorf("tenant chart with default values does not watch the release namespace:\n%s", output)
-	}
-
-	opts := helmOptions{namespace: "team-a", valuesFiles: []string{"testdata/tenant.yaml"}}
-	want := `the nginx-ingress-tenant chart only supports installMode "tenant"`
-	for _, mode := range []string{"full", "platform"} {
-		_, err := renderTemplateE(chartDir, "nic", opts, "--set", "installMode="+mode, "--set", "platform.tenantNamespace=team-a")
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("tenant chart with installMode %q: error %v, want one containing %q", mode, err, want)
-		}
-	}
-}
-
-// copyChartWithCRDs copies the chart to a temp directory. os.CopyFS doesn't copy symlinks, so the
-// crds symlink is recreated, pointing at the same CRDs as in the repository.
-func copyChartWithCRDs(t *testing.T) string {
-	t.Helper()
-
-	srcDir, err := filepath.Abs("../nginx-ingress")
-	if err != nil {
-		t.Fatal(err)
-	}
-	chartDir := filepath.Join(t.TempDir(), "nginx-ingress")
-	if err := os.CopyFS(chartDir, os.DirFS(srcDir)); err != nil {
-		t.Fatalf("failed to copy chart: %v", err)
-	}
-	crdsTarget, err := filepath.EvalSymlinks(filepath.Join(srcDir, "crds"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	crdsLink := filepath.Join(chartDir, "crds")
-	if err := os.RemoveAll(crdsLink); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(crdsTarget, crdsLink); err != nil {
-		t.Fatal(err)
-	}
-	return chartDir
-}
-
-// helmShowCRDs returns the CRDs in a chart directory, as printed by helm show crds.
-func helmShowCRDs(t *testing.T, chartDir string) string {
-	t.Helper()
-
-	out, err := exec.CommandContext(t.Context(), "helm", "show", "crds", chartDir).CombinedOutput() //nolint:gosec // chartDir is a test temp directory
-	if err != nil {
-		t.Fatalf("helm show crds: %v\n%s", err, out)
-	}
-	return string(out)
-}
-
-// replaceLine replaces the line equal to old with new in the file, and fails if there isn't exactly one.
-func replaceLine(t *testing.T, file, old, replacement string) {
-	t.Helper()
-
-	data, err := os.ReadFile(file) //nolint:gosec // file is in a test temp directory
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(string(data), "\n")
-	found := 0
-	for i, line := range lines {
-		if line == old {
-			lines[i] = replacement
-			found++
-		}
-	}
-	if found != 1 {
-		t.Fatalf("%s: found %d lines equal to %q, want 1", file, found, old)
-	}
-	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")), 0o600); err != nil { //nolint:gosec // file is in a test temp directory
-		t.Fatal(err)
 	}
 }
 

@@ -811,9 +811,6 @@ Validate installMode and its settings. Fails the render on an invalid combinatio
 */}}
 {{- define "nginx-ingress.validateInstallMode" -}}
 {{- $mode := .Values.installMode | default "full" -}}
-{{- if and (eq .Chart.Name "nginx-ingress-tenant") (ne $mode "tenant") }}
-{{- fail (printf "the nginx-ingress-tenant chart only supports installMode \"tenant\", got %q; use the nginx-ingress chart for installMode %q" $mode $mode) }}
-{{- end }}
 {{- if eq $mode "tenant" }}
 {{- if .Values.controller.watchNamespaceLabel }}
 {{- fail "installMode \"tenant\" does not support controller.watchNamespaceLabel, because it needs a cluster-wide Namespace watch; list the namespaces in controller.watchNamespace instead" }}

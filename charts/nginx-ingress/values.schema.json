@@ -21,7 +21,7 @@
       "type": "string",
       "default": "full",
       "title": "The install mode",
-      "description": "full: all resources. platform: only the IngressClass and tenant reader ClusterRole of one tenant. tenant: only namespaced resources, with a Role in each watched namespace.",
+      "description": "full: all resources. platform: only the IngressClass and tenant reader ClusterRole and binding of one tenant. tenant: only namespaced resources, with a Role in each watched namespace. Pass --skip-crds when installing platform or tenant releases to leave CRD installation to the platform admin.",
       "enum": [
         "full",
         "platform",

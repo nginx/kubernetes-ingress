@@ -12,7 +12,7 @@ commonLabels: {}
 ## bound to the tenant's ServiceAccount. Installed by a cluster admin, once per tenant, outside the tenant namespace.
 ## "tenant": only namespaced resources, with a Role in each watched namespace. Installed by an admin of every watched namespace.
 ## The tenant install needs the CRDs and the deployments/rbac/nic-tenant-aggregate.yaml manifest applied by a cluster admin.
-## The nginx-ingress-tenant chart is this chart pinned to "tenant", without CRDs.
+## Pass --skip-crds when installing platform or tenant releases to leave CRD installation to the platform admin.
 installMode: full
 
 ## Settings for installMode "platform".

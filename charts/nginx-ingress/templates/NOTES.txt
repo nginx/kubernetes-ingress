@@ -9,10 +9,11 @@ IngressClass: {{ .Values.controller.ingressClass.name }}
 Tenant reader ClusterRole: {{ include "nginx-ingress.fullname" . }}-tenant-reader, bound to ServiceAccount {{ .Values.platform.tenantNamespace }}/{{ .Values.controller.serviceAccount.name }}
 {{- end }}
 
-Before the tenant installs the nginx-ingress-tenant chart, apply these once per cluster:
+Before the tenant installs NGINX Ingress Controller, apply these once per cluster:
   $ kubectl apply -f https://raw.githubusercontent.com/nginx/kubernetes-ingress/v{{ .Chart.AppVersion }}/deploy/crds.yaml
   $ kubectl apply -f https://raw.githubusercontent.com/nginx/kubernetes-ingress/v{{ .Chart.AppVersion }}/deployments/rbac/nic-tenant-aggregate.yaml
 
+Install the tenant release using the nginx-ingress chart with installMode=tenant and --skip-crds.
 The tenant release must set controller.ingressClass.name={{ .Values.controller.ingressClass.name }}
 {{- with .Values.controller.serviceAccount.name }} and controller.serviceAccount.name={{ . }}{{ end }}.
 {{- else -}}
@@ -24,7 +25,8 @@ For Helm installation instructions, see: https://docs.nginx.com/nginx-ingress-co
 {{- if include "nginx-ingress.isTenant" . }}
 
 Installed in tenant mode. The Ingress Controller watches these namespaces: {{ include "nginx-ingress.tenantWatchNamespaces" . }}
-It requires these platform prerequisites, installed by a cluster admin:
+Pass --skip-crds for new tenant installs, including when helm upgrade --install creates the release.
+Tenant releases require these prerequisites, installed by a cluster admin:
   - the NGINX Ingress Controller CRDs (deploy/crds.yaml)
   - the deployments/rbac/nic-tenant-aggregate.yaml manifest
   - a platform release (installMode "platform") with platform.tenantNamespace={{ .Release.Namespace }}, controller.serviceAccount.name={{ .Values.controller.serviceAccount.name }} and the IngressClass "{{ .Values.controller.ingressClass.name }}"
