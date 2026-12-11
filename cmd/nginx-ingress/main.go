@@ -127,8 +127,6 @@ func main() {
 
 	checkNamespaces(ctx, kubeClient)
 
-	dynClient, confClient := createCustomClients(ctx, config)
-
 	constLabels := map[string]string{"class": *ingressClass}
 
 	managerCollector, controllerCollector, registry := createManagerAndControllerCollectors(ctx, constLabels)
@@ -168,6 +166,8 @@ func main() {
 			setupPLMStorage(ctx, kubeClient, eventRecorder, pod)
 		}
 	}
+
+	dynClient, confClient := createCustomClients(ctx, config, *appProtect && appProtectV5 && *plmStorageURL == "")
 
 	var agentVersion string
 	if *agent {
@@ -590,12 +590,16 @@ func checkNamespaceExists(ctx context.Context, kubeClient kubernetes.Interface, 
 	}
 }
 
-func createCustomClients(ctx context.Context, config *rest.Config) (dynamic.Interface, k8s_nginx.Interface) {
+func createCustomClients(ctx context.Context, config *rest.Config, filterLegacyAppProtectWarnings bool) (dynamic.Interface, k8s_nginx.Interface) {
 	l := nl.LoggerFromContext(ctx)
 	var dynClient dynamic.Interface
 	var err error
 	if *appProtectDos || *appProtect || *ingressLink != "" {
-		dynClient, err = dynamic.NewForConfig(config)
+		dynCfg := config
+		if filterLegacyAppProtectWarnings {
+			dynCfg = dynConfigWithLegacyAppProtectWarningFilter(config)
+		}
+		dynClient, err = dynamic.NewForConfig(dynCfg)
 		if err != nil {
 			nl.Fatalf(l, "Failed to create dynamic client: %v.", err)
 		}
@@ -727,6 +731,66 @@ func warnIfAppProtectV4(ctx context.Context, appProtectV5 bool, recorder record.
 	nl.Warn(l, msg)
 	if recorder != nil && pod != nil {
 		recorder.Event(pod, api_v1.EventTypeWarning, nl.EventReasonAppProtectV4Deprecated, msg)
+	}
+}
+
+// dynConfigWithLegacyAppProtectWarningFilter returns a shallow copy of config
+// whose warning handler drops API deprecation headers emitted for the legacy
+// appprotect.f5.com/v1beta1 watches in WAF v5 non-PLM mode, while forwarding
+// all other warnings unchanged.
+func dynConfigWithLegacyAppProtectWarningFilter(config *rest.Config) *rest.Config {
+	dynCfg := rest.CopyConfig(config)
+	filter := newAppProtectV1beta1WarningFilter(dynCfg)
+	dynCfg.WarningHandler = filter
+	dynCfg.WarningHandlerWithContext = filter
+	return dynCfg
+}
+
+type appProtectV1beta1WarningFilter struct {
+	next        rest.WarningHandler
+	nextWithCtx rest.WarningHandlerWithContext
+}
+
+func newAppProtectV1beta1WarningFilter(cfg *rest.Config) *appProtectV1beta1WarningFilter {
+	f := &appProtectV1beta1WarningFilter{}
+	if cfg != nil {
+		f.next = cfg.WarningHandler
+		f.nextWithCtx = cfg.WarningHandlerWithContext
+	}
+	if f.next == nil && f.nextWithCtx == nil {
+		f.next = rest.WarningLogger{}
+		f.nextWithCtx = rest.WarningLogger{}
+	}
+	return f
+}
+
+func isLegacyAppProtectV1beta1Warning(code int, text string) bool {
+	return code == 299 && strings.HasPrefix(text, appprotect.APIGroup+"/"+string(appprotect.APIVersionV1beta1)+" ")
+}
+
+func (f *appProtectV1beta1WarningFilter) HandleWarningHeader(code int, agent, text string) {
+	if isLegacyAppProtectV1beta1Warning(code, text) {
+		return
+	}
+	if f.next != nil {
+		f.next.HandleWarningHeader(code, agent, text)
+		return
+	}
+	if f.nextWithCtx != nil {
+		f.nextWithCtx.HandleWarningHeaderWithContext(context.Background(), code, agent, text)
+	}
+}
+
+func (f *appProtectV1beta1WarningFilter) HandleWarningHeaderWithContext(ctx context.Context, code int, agent, text string) {
+	if isLegacyAppProtectV1beta1Warning(code, text) {
+		return
+	}
+	if f.nextWithCtx != nil {
+		f.nextWithCtx.HandleWarningHeaderWithContext(ctx, code, agent, text)
+		return
+	}
+	if f.next != nil {
+		f.next.HandleWarningHeader(code, agent, text)
 	}
 }
 

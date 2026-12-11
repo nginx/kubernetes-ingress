@@ -134,6 +134,30 @@ func TestHasLegacyWAFInPodCompilation(t *testing.T) {
 			want: true,
 		},
 		{
+			name:       "securityLog apLogConf is ignored when securityLogs is set",
+			plmEnabled: false,
+			pol: &conf_v1.Policy{
+				Spec: conf_v1.PolicySpec{WAF: &conf_v1.WAF{
+					Enable:       true,
+					SecurityLog:  &conf_v1.SecurityLog{Enable: true, ApLogConf: "logconf"},
+					SecurityLogs: []*conf_v1.SecurityLog{{Enable: true, ApLogBundle: "log.tgz"}},
+				}},
+			},
+			want: false,
+		},
+		{
+			name:       "securityLog apLogConf is ignored when securityLogs is empty non-nil slice",
+			plmEnabled: false,
+			pol: &conf_v1.Policy{
+				Spec: conf_v1.PolicySpec{WAF: &conf_v1.WAF{
+					Enable:       true,
+					SecurityLog:  &conf_v1.SecurityLog{Enable: true, ApLogConf: "logconf"},
+					SecurityLogs: []*conf_v1.SecurityLog{},
+				}},
+			},
+			want: false,
+		},
+		{
 			name:       "apPolicy and apLogConf with PLM is not legacy",
 			plmEnabled: true,
 			pol: &conf_v1.Policy{
@@ -266,44 +290,8 @@ func TestSyncPolicyWAFv4DeprecationEventAndStatus(t *testing.T) {
 
 			// Policy status must remain Valid so deprecation does not trigger false
 			// Degraded/Warning health alerts in GitOps or observability tools.
-			if len(lbc.pendingStatusPolicies) != 1 {
-				t.Fatalf("expected 1 pending policy status, got %d", len(lbc.pendingStatusPolicies))
-			}
-			if got := lbc.pendingStatusPolicies[0].state; got != conf_v1.StateValid {
-				t.Errorf("policy status state = %q, want %q", got, conf_v1.StateValid)
-			}
-			if got := lbc.pendingStatusPolicies[0].reason; got != nl.EventReasonAddedOrUpdated {
-				t.Errorf("policy status reason = %q, want %q", got, nl.EventReasonAddedOrUpdated)
-			}
-
-			wantEvents := 1
-			if tc.wantDeprecationWarning {
-				wantEvents = 2
-			}
-			if len(recorder.Events) != wantEvents {
-				t.Fatalf("expected %d event(s), got %d", wantEvents, len(recorder.Events))
-			}
-
-			normalEv := <-recorder.Events
-			if !strings.Contains(normalEv, "Normal") || !strings.Contains(normalEv, nl.EventReasonAddedOrUpdated) {
-				t.Errorf("first event = %q, want Normal %q", normalEv, nl.EventReasonAddedOrUpdated)
-			}
-
-			if tc.wantDeprecationWarning {
-				warnEv := <-recorder.Events
-				for _, sub := range []string{"Warning", nl.EventReasonAppProtectV4Deprecated, "deprecated F5 WAF for NGINX v4", configs.WAFV4MigrationGuideURL} {
-					if !strings.Contains(warnEv, sub) {
-						t.Errorf("deprecation event %q missing %q", warnEv, sub)
-					}
-				}
-				for _, sub := range []string{"deprecated F5 WAF for NGINX v4", configs.WAFV4MigrationGuideURL} {
-					if !strings.Contains(logBuf.String(), sub) {
-						t.Errorf("log output %q missing %q", logBuf.String(), sub)
-					}
-				}
-			} else if strings.Contains(logBuf.String(), "deprecated") {
-				t.Errorf("unexpected deprecation log: %q", logBuf.String())
-			}
+			assertPendingValidPolicyStatus(t, lbc.pendingStatusPolicies)
+			assertPolicyDeprecationEventsAndLogs(t, recorder, logBuf.String(), tc.wantDeprecationWarning)
 
 			// Verify the Policy is stored in Configuration and resolved cleanly by getPolicies.
 			pols, errs := lbc.getPolicies([]conf_v1.PolicyReference{{Name: "waf-policy"}}, "default")
@@ -314,5 +302,52 @@ func TestSyncPolicyWAFv4DeprecationEventAndStatus(t *testing.T) {
 				t.Errorf("getPolicies() = %v, want [waf-policy]", pols)
 			}
 		})
+	}
+}
+
+func assertPendingValidPolicyStatus(t *testing.T, pending []pendingPolicyStatus) {
+	t.Helper()
+	if len(pending) != 1 {
+		t.Fatalf("expected 1 pending policy status, got %d", len(pending))
+	}
+	if got := pending[0].state; got != conf_v1.StateValid {
+		t.Errorf("policy status state = %q, want %q", got, conf_v1.StateValid)
+	}
+	if got := pending[0].reason; got != nl.EventReasonAddedOrUpdated {
+		t.Errorf("policy status reason = %q, want %q", got, nl.EventReasonAddedOrUpdated)
+	}
+}
+
+func assertPolicyDeprecationEventsAndLogs(t *testing.T, recorder *record.FakeRecorder, logOutput string, wantDeprecationWarning bool) {
+	t.Helper()
+	wantEvents := 1
+	if wantDeprecationWarning {
+		wantEvents = 2
+	}
+	if len(recorder.Events) != wantEvents {
+		t.Fatalf("expected %d event(s), got %d", wantEvents, len(recorder.Events))
+	}
+
+	normalEv := <-recorder.Events
+	assertContainsAll(t, "first event", normalEv, []string{"Normal", nl.EventReasonAddedOrUpdated})
+
+	if !wantDeprecationWarning {
+		if strings.Contains(logOutput, "deprecated") {
+			t.Errorf("unexpected deprecation log: %q", logOutput)
+		}
+		return
+	}
+
+	warnEv := <-recorder.Events
+	assertContainsAll(t, "deprecation event", warnEv, []string{"Warning", nl.EventReasonAppProtectV4Deprecated, "deprecated F5 WAF for NGINX v4", configs.WAFV4MigrationGuideURL})
+	assertContainsAll(t, "log output", logOutput, []string{"deprecated F5 WAF for NGINX v4", configs.WAFV4MigrationGuideURL})
+}
+
+func assertContainsAll(t *testing.T, label, got string, substrings []string) {
+	t.Helper()
+	for _, sub := range substrings {
+		if !strings.Contains(got, sub) {
+			t.Errorf("%s %q missing %q", label, got, sub)
+		}
 	}
 }

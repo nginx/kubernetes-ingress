@@ -3,10 +3,12 @@
 package test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/template"
 
 	"github.com/gkampitakis/go-snaps/snaps"
 	"sigs.k8s.io/yaml"
@@ -649,6 +651,7 @@ func TestHelmNICNotesWAFv4Deprecation(t *testing.T) {
 
 			for _, sub := range []string{
 				"WARNING: F5 WAF for NGINX v4 (in-pod compilation) is deprecated",
+				"controller.image",
 				"Policy Lifecycle Management (PLM)",
 				"https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/",
 				"https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/",
@@ -677,7 +680,7 @@ func TestHelmNICWAFv4LegacyValuesUpgrade(t *testing.T) {
 		valuesFiles: []string{"testdata/app-protect-waf-legacy-values.yaml"},
 	}
 
-	output, err := renderTemplateE(helmChartPath, "appprotect-waf-legacy-upgrade", options, "--is-upgrade", "--skip-schema-validation")
+	output, err := renderTemplateE(helmChartPath, "appprotect-waf-legacy-upgrade", options, "--is-upgrade")
 	if err != nil {
 		t.Fatalf("helm template --is-upgrade must succeed when controller.appprotect.v5 is absent, got: %v", err)
 	}
@@ -686,13 +689,69 @@ func TestHelmNICWAFv4LegacyValuesUpgrade(t *testing.T) {
 		t.Fatalf("expected -enable-app-protect=true in rendered output")
 	}
 
-	notes := renderNotes(t, helmChartPath, "appprotect-waf-legacy-upgrade", options, "--skip-schema-validation")
-	for _, sub := range []string{
+	notes := renderNotes(t, helmChartPath, "appprotect-waf-legacy-upgrade", options)
+	assertNotesContains(t, notes, []string{
 		"WARNING: F5 WAF for NGINX v4 (in-pod compilation) is deprecated",
+		"controller.image",
 		"https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/",
-	} {
+	})
+
+	// Render NOTES.txt directly with .Release.IsUpgrade=true because Helm CLI's
+	// `helm install --dry-run=client` always sets IsUpgrade=false and
+	// `helm template --is-upgrade` omits NOTES.txt.
+	upgradeNotes := renderUpgradeNotesTemplate(t, helmChartPath, map[string]any{
+		"controller": map[string]any{
+			"nginxplus": true,
+			"appprotect": map[string]any{
+				"enable": true,
+			},
+		},
+	})
+	assertNotesContains(t, upgradeNotes, []string{
+		"WARNING: F5 WAF for NGINX v4 (in-pod compilation) is deprecated",
+		"controller.image",
+		"https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/",
+		"If you are upgrading from a version of the chart that uses older Custom Resource Definitions (CRD)",
+		"kubectl apply -f https://raw.githubusercontent.com/nginx/kubernetes-ingress/v",
+	})
+}
+
+func renderUpgradeNotesTemplate(t *testing.T, chartDir string, values map[string]any) string {
+	t.Helper()
+
+	chartBytes, err := os.ReadFile(filepath.Join(chartDir, "Chart.yaml"))
+	if err != nil {
+		t.Fatalf("read Chart.yaml: %v", err)
+	}
+	var chartMeta struct {
+		AppVersion string `json:"appVersion"`
+	}
+	if err := yaml.Unmarshal(chartBytes, &chartMeta); err != nil {
+		t.Fatalf("unmarshal Chart.yaml: %v", err)
+	}
+
+	tmpl, err := template.ParseFiles(filepath.Join(chartDir, "templates", "NOTES.txt"))
+	if err != nil {
+		t.Fatalf("parse NOTES.txt: %v", err)
+	}
+
+	var buf bytes.Buffer
+	data := map[string]any{
+		"Chart":   map[string]any{"AppVersion": chartMeta.AppVersion},
+		"Release": map[string]any{"IsUpgrade": true},
+		"Values":  values,
+	}
+	if err := tmpl.Execute(&buf, data); err != nil {
+		t.Fatalf("execute NOTES.txt template: %v", err)
+	}
+	return buf.String()
+}
+
+func assertNotesContains(t *testing.T, notes string, substrings []string) {
+	t.Helper()
+	for _, sub := range substrings {
 		if !strings.Contains(notes, sub) {
-			t.Errorf("expected NOTES.txt on legacy upgrade values to contain %q, got:\n%s", sub, notes)
+			t.Errorf("expected NOTES.txt to contain %q, got:\n%s", sub, notes)
 		}
 	}
 }

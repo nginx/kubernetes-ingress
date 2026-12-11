@@ -6,7 +6,7 @@ For Helm installation instructions, see: https://docs.nginx.com/nginx-ingress-co
 {{- if and .Values.controller.appprotect .Values.controller.appprotect.enable (not .Values.controller.appprotect.v5) }}
 
 WARNING: F5 WAF for NGINX v4 (in-pod compilation) is deprecated and will be removed in a future release.
-Please migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM) by setting controller.appprotect.v5=true and configuring controller.appprotect.plmStorage.
+Please migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM) by switching controller.image to a WAF v5 image, setting controller.appprotect.v5=true, and configuring controller.appprotect.plmStorage.
 For migration instructions, see: https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/
 For legacy documentation, see: https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/
 {{- end }}

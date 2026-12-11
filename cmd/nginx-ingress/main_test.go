@@ -24,6 +24,7 @@ import (
 	pkgversion "k8s.io/apimachinery/pkg/version"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/record"
 )
 
@@ -687,6 +688,94 @@ func TestWarnIfAppProtectV4(t *testing.T) {
 				if !strings.Contains(ev, sub) {
 					t.Errorf("pod event %q missing %q", ev, sub)
 				}
+			}
+		})
+	}
+}
+
+type recordingWarningHandler struct {
+	messages []string
+}
+
+func (r *recordingWarningHandler) HandleWarningHeader(_ int, _, text string) {
+	r.messages = append(r.messages, text)
+}
+
+func (r *recordingWarningHandler) HandleWarningHeaderWithContext(_ context.Context, _ int, _, text string) {
+	r.messages = append(r.messages, text)
+}
+
+func TestAppProtectV1beta1WarningFilter(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		code        int
+		text        string
+		wantForward bool
+	}{
+		{
+			name:        "suppresses APPolicy v1beta1 deprecation warning",
+			code:        299,
+			text:        "appprotect.f5.com/v1beta1 APPolicy is deprecated (WAF v4) and will be removed in a future release.",
+			wantForward: false,
+		},
+		{
+			name:        "suppresses APLogConf v1beta1 deprecation warning",
+			code:        299,
+			text:        "appprotect.f5.com/v1beta1 APLogConf is deprecated (WAF v4) and will be removed in a future release.",
+			wantForward: false,
+		},
+		{
+			name:        "suppresses APUserSig v1beta1 deprecation warning",
+			code:        299,
+			text:        "appprotect.f5.com/v1beta1 APUserSig is deprecated (WAF v4) and will be removed in a future release.",
+			wantForward: false,
+		},
+		{
+			name:        "forwards DoS API deprecation warning",
+			code:        299,
+			text:        "appprotectdos.f5.com/v1beta1 DosProtectedResource is deprecated",
+			wantForward: true,
+		},
+		{
+			name:        "forwards unrelated API warning",
+			code:        299,
+			text:        "networking.k8s.io/v1beta1 Ingress is deprecated",
+			wantForward: true,
+		},
+		{
+			name:        "forwards non-299 warning",
+			code:        199,
+			text:        "appprotect.f5.com/v1beta1 APPolicy is deprecated",
+			wantForward: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := &recordingWarningHandler{}
+			baseCfg := &rest.Config{
+				WarningHandler:            rec,
+				WarningHandlerWithContext: rec,
+			}
+			filteredCfg := dynConfigWithLegacyAppProtectWarningFilter(baseCfg)
+
+			if baseCfg.WarningHandler != rec || baseCfg.WarningHandlerWithContext != rec {
+				t.Fatalf("dynConfigWithLegacyAppProtectWarningFilter mutated original rest.Config")
+			}
+
+			filteredCfg.WarningHandler.HandleWarningHeader(tc.code, "", tc.text)
+			filteredCfg.WarningHandlerWithContext.HandleWarningHeaderWithContext(context.Background(), tc.code, "", tc.text)
+
+			wantCount := 0
+			if tc.wantForward {
+				wantCount = 2
+			}
+			if len(rec.messages) != wantCount {
+				t.Errorf("forwarded %d warning(s) %v, want %d", len(rec.messages), rec.messages, wantCount)
 			}
 		})
 	}

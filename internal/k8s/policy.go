@@ -328,8 +328,8 @@ func (lbc *LoadBalancerController) hasLegacyWAFInPodCompilation(pol *conf_v1.Pol
 	if pol.Spec.WAF.ApPolicy != "" {
 		return true
 	}
-	if pol.Spec.WAF.SecurityLog != nil && pol.Spec.WAF.SecurityLog.ApLogConf != "" {
-		return true
+	if pol.Spec.WAF.SecurityLogs == nil {
+		return pol.Spec.WAF.SecurityLog != nil && pol.Spec.WAF.SecurityLog.ApLogConf != ""
 	}
 	for _, sl := range pol.Spec.WAF.SecurityLogs {
 		if sl != nil && sl.ApLogConf != "" {

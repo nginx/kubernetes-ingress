@@ -1290,3 +1290,51 @@ func TestWarnLegacyAppProtectIngressAnnotations(t *testing.T) {
 		})
 	}
 }
+
+func TestPLMIgnoredAppProtectAnnotations(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		want        []string
+	}{
+		{
+			name: "enable annotations only are still applied and not reported as ignored",
+			annotations: map[string]string{
+				configs.AppProtectEnableAnnotation:    "True",
+				configs.AppProtectLogEnableAnnotation: "True",
+			},
+			want: nil,
+		},
+		{
+			name: "policy annotation is reported as ignored under PLM",
+			annotations: map[string]string{
+				configs.AppProtectEnableAnnotation: "True",
+				configs.AppProtectPolicyAnnotation: "default/dataguard-alarm",
+			},
+			want: []string{configs.AppProtectPolicyAnnotation},
+		},
+		{
+			name: "both policy and log conf annotations are reported in deterministic order",
+			annotations: map[string]string{
+				configs.AppProtectLogConfAnnotation: "default/logconf",
+				configs.AppProtectPolicyAnnotation:  "default/dataguard-alarm",
+			},
+			want: []string{
+				configs.AppProtectPolicyAnnotation,
+				configs.AppProtectLogConfAnnotation,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := plmIgnoredAppProtectAnnotations(tc.annotations)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("plmIgnoredAppProtectAnnotations() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

@@ -2669,6 +2669,19 @@ func (lbc *LoadBalancerController) warnLegacyAppProtectIngressAnnotations(l *slo
 	}
 }
 
+// plmIgnoredAppProtectAnnotations returns the legacy App Protect policy/log
+// reference annotations that createIngressEx skips when PLM is enabled.
+func plmIgnoredAppProtectAnnotations(annotations map[string]string) []string {
+	var ignored []string
+	if annotations[configs.AppProtectPolicyAnnotation] != "" {
+		ignored = append(ignored, configs.AppProtectPolicyAnnotation)
+	}
+	if annotations[configs.AppProtectLogConfAnnotation] != "" {
+		ignored = append(ignored, configs.AppProtectLogConfAnnotation)
+	}
+	return ignored
+}
+
 func (lbc *LoadBalancerController) updateIngressMetrics() {
 	counters := lbc.configurator.GetIngressCounts()
 	for nType, count := range counters {
@@ -3731,10 +3744,10 @@ func (lbc *LoadBalancerController) createIngressEx(ing *networking.Ingress, vali
 				}
 			}
 		} else if lbc.appProtectEnabled && lbc.plmEnabled {
-			if presentWAFAnnotations := configs.GetAppProtectAnnotations(ingEx.Ingress.Annotations); len(presentWAFAnnotations) > 0 {
+			if ignored := plmIgnoredAppProtectAnnotations(ingEx.Ingress.Annotations); len(ignored) > 0 {
 				msg := fmt.Sprintf(
 					"Ingress %v/%v uses legacy App Protect annotations (%s), which are not supported when PLM is enabled. Use a WAF Policy resource with '%s' instead: %s",
-					ing.Namespace, ing.Name, strings.Join(presentWAFAnnotations, ", "), configs.PoliciesAnnotationPlus, configs.WAFV4MigrationGuideURL,
+					ing.Namespace, ing.Name, strings.Join(ignored, ", "), configs.PoliciesAnnotationPlus, configs.WAFV4MigrationGuideURL,
 				)
 				nl.Warnf(lbc.Logger, "%s", msg)
 				ingEx.PolicyWarnings = append(ingEx.PolicyWarnings, msg)
