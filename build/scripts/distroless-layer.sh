@@ -11,6 +11,7 @@
 #   * every installed nginx* and app-protect* package and the packages they depend on, except packages BASE
 #     already has (glibc, OpenSSL, zlib, ...) and tools NIC doesn't run (shells, package managers, coreutils);
 #   * the paths NIC's setup scripts create (EXTRA_PATHS) and NIC's templates;
+#   * in FIPS images, OpenSSL's FIPS provider and its configuration (see openssl-fips.sh);
 #   * a dpkg status.d entry for every package it adds, so image scanners see them;
 #   * BASE's /etc/passwd and /etc/group plus the nginx user, the only files of BASE it replaces.
 #
@@ -230,6 +231,15 @@ for t in "${SRC}"/*.tmpl; do
 done
 for f in ${EXTRA_FILES}; do copy_path "${f}"; done
 
+# FIPS images: OpenSSL's FIPS provider, its configuration and the openssl.cnf that enables it, which belong to no package
+# (see openssl-fips.sh). Other images keep OpenSSL's built-in defaults: the base has no openssl.cnf.
+FIPS_FILES=()
+fips_module=$(cd "${SRC}" && find usr/lib -path '*/ossl-modules/fips.so' -type f -print -quit)
+if [[ -n ${fips_module} ]]; then
+    FIPS_FILES=("/${fips_module}" /usr/lib/ssl/fipsmodule.cnf /usr/lib/ssl/openssl.cnf)
+    for f in "${FIPS_FILES[@]}"; do copy_path "${f}"; done
+fi
+
 ensure_dir /etc
 cp -p "${BASE}/etc/passwd" "${OUT}/etc/passwd"
 cp -p "${BASE}/etc/group" "${OUT}/etc/group"
@@ -341,6 +351,13 @@ for f in /nginx-ingress /usr/sbin/nginx /usr/sbin/nginx-debug; do
     fi
 done
 
+for f in "${FIPS_FILES[@]}"; do
+    if [[ ! -f ${OUT}${f} || -L ${OUT}${f} ]]; then
+        log "FIPS file ${f} isn't a regular file in the layer" >&2
+        fail=1
+    fi
+done
+
 if [[ ${ALLOW_SHELL} != 1 ]]; then
     while IFS= read -r -d '' f; do
         log "shell in the layer: ${f#"${OUT}"}" >&2
@@ -354,5 +371,6 @@ for p in "${FROM_BASE[@]}"; do
 done
 log "added ${#PKGS[@]} packages: ${PKGS[*]}"
 log "used ${#FROM_BASE[@]} packages from the base: ${FROM_BASE[*]}"
+log "OpenSSL FIPS provider: ${FIPS_FILES[*]:-none}"
 log "layer size $(du -sh "${OUT}" | cut -f1)"
 exit "${fail}"

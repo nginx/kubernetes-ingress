@@ -100,6 +100,7 @@ ADD --link --chown=101:0 --chmod=0755 build/scripts/f5-repo.sh f5-repo.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/ubi-setup.sh ubi-setup.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/ubi-clean.sh ubi-clean.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/distroless-layer.sh distroless-layer.sh
+ADD --link --chown=101:0 --chmod=0755 build/scripts/openssl-fips.sh openssl-fips.sh
 
 # Startup is non-deterministic between NGINX Plus reporting usage and licence reporter initialising. This
 # is a workaround to attribute the installation to nic even if licence reporter isn't ready yet.
@@ -1253,10 +1254,41 @@ LABEL org.nginx.kic.image.build.version="binaries"
 COPY --link --from=kic --chown=101:0 /nginx-ingress /
 
 
+############################################# Google distroless — OpenSSL FIPS provider for the FIPS images #############################################
+# OpenSSL 3.5.9's FIPS provider has FIPS 140-3 certificate #5586 and includes ML-KEM and ML-DSA. It's built from the release
+# tarball as its security policy describes, on Debian 13 like the rest of the layer. The tarball is extracted on the build platform.
+FROM --platform=$BUILDPLATFORM ${DOCKER_REGISTRY}/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS openssl-fips-source
+ADD --checksum=sha256:603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz /tmp/openssl.tar.gz
+RUN mkdir /openssl && tar -xzf /tmp/openssl.tar.gz -C /openssl --strip-components=1
+
+
+FROM ${DOCKER_REGISTRY}/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS openssl-fips
+ARG F5_REPO_HOST
+ARG F5_DEBIAN_REPO
+ARG F5_DEBIAN_SECURITY_REPO
+
+RUN --mount=type=bind,from=nginx-files,src=f5-repo.sh,target=/usr/local/bin/f5-repo.sh \
+	--mount=type=bind,from=alpine-base,src=/etc/ssl/certs/ca-certificates.crt,target=/tmp/ca.crt \
+	--mount=type=secret,id=f5-repo-user,env=F5_REPO_USER,required=false \
+	--mount=type=secret,id=f5-repo-token,env=F5_REPO_TOKEN,required=false \
+	f5-repo.sh setup \
+	&& apt-get update \
+	&& apt-get install --no-install-recommends --no-install-suggests -y gcc libc6-dev make perl \
+	&& f5-repo.sh restore \
+	&& rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=openssl-fips-source,src=/openssl,target=/openssl,rw \
+	cd /openssl \
+	&& ./Configure enable-fips --libdir=lib \
+	&& make -j"$(nproc)" \
+	&& make install_fips DESTDIR=/fips
+
+
 ############################################# Google distroless — Debian 13 package stages #############################################
 # Throwaway stages that install NGINX's packages with apt. Nothing ships from them: distroless-layer copies their files, and the
 # libraries Google's base doesn't have, onto the unmodified base. They don't reuse the Debian NIC image stages above.
+# The -fips stages add OpenSSL's FIPS provider, see build/scripts/openssl-fips.sh.
 # Used as: DISTROLESS_OS=distroless-debian | distroless-debian-plus | distroless-debian-plus-nap-v5-agent | distroless-debian-plus-nap-dos
+#          | distroless-debian-plus-fips | distroless-debian-plus-nap-v5-fips-agent | distroless-debian-plus-nap-dos-fips
 FROM ${DOCKER_REGISTRY}/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS distroless-debian-base
 ARG F5_REPO_HOST
 ARG F5_DEBIAN_REPO
@@ -1391,6 +1423,24 @@ RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode
 	&& nap-dos.sh \
 	&& f5-repo.sh restore \
 	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/app-protect-dos.sources
+
+
+FROM distroless-debian-plus AS distroless-debian-plus-fips
+RUN --mount=type=bind,from=openssl-fips,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
+
+
+FROM distroless-debian-plus-nap-v5-agent AS distroless-debian-plus-nap-v5-fips-agent
+RUN --mount=type=bind,from=openssl-fips,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
+
+
+FROM distroless-debian-plus-nap-dos AS distroless-debian-plus-nap-dos-fips
+RUN --mount=type=bind,from=openssl-fips,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
 
 
 ############################################# distroless-nic — NIC binary and setup in the package stage #############################################

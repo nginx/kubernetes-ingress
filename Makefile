@@ -422,6 +422,24 @@ distroless-image-dos-plus: build ## Create Docker image for Ingress Controller (
 		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
+.PHONY: distroless-image-plus-fips
+distroless-image-plus-fips: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus and FIPS)
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-fips --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: distroless-image-nap-v5-plus-fips-agent
+distroless-image-nap-v5-plus-fips-agent: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus, NGINX App Protect WAFv5, FIPS and Agent v3)
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-nap-v5-fips-agent \
+		--build-arg WAF_PACKAGE_REPO=$(WAF_REPO) \
+		--build-arg NAP_WAF_VERSION=$(NAP_WAF_VERSION) \
+		--build-arg NAP_WAF_PLUGIN_VERSION=$(NAP_WAF_PLUGIN_VERSION) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: distroless-image-dos-plus-fips
+distroless-image-dos-plus-fips: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus, NGINX App Protect DoS, FIPS and Agent v3)
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-nap-dos-fips \
+		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
 .PHONY: ubi-image-plus
 ubi-image-plus: build ## Create Docker image for Ingress Controller (UBI with NGINX Plus)
 	$(DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=ubi-10-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION) --build-arg UBI10_PACKAGES_IMAGE=$(UBI10_PACKAGES_IMAGE)
