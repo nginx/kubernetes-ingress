@@ -2,7 +2,7 @@
 
 > Status: Proposal
 >
-> Milestone: 5.8.0
+> Milestone: 5.9.0
 
 ## Overview
 
@@ -23,10 +23,10 @@ This design splits installation into two phases:
    release. It renders only namespaced resources, and NIC runs with a Role in
    each watched namespace.
 
-A new chart value, `installMode`, selects the phase. Tenants install a second
-published chart, `nginx-ingress-tenant`. It uses the same templates, contains
-no CRDs, and is pinned to tenant mode. A new flag, `-ingress-class-validation`,
-lets NIC start without reading its IngressClass (#10783).
+Both phases use the published `nginx-ingress` chart. The `installMode` value
+selects which resources it renders, and `--skip-crds` leaves CRD installation to
+the platform admin. A new flag, `-ingress-class-validation`, lets NIC start
+without reading its IngressClass (#10783).
 
 The community ingress-nginx project covers part of this with
 `--watch-namespace` and the chart's `scope.enabled`. This design also separates
@@ -37,8 +37,8 @@ prerequisites clearly.
 
 - Let an admin of the tenant's namespaces install, upgrade and remove NIC
   without cluster-scoped write permissions. See [Tenant RBAC](#tenant-rbac).
-- Tenant installs render no cluster-scoped resources, unless the installer
-  opts in to CRD installation. See [Install Modes](#install-modes).
+- Tenant mode renders only namespaced resources. The supported tenant install
+  also skips Helm's CRD installation. See [Install Modes](#install-modes).
 - Watch only the tenant's namespaces, using the existing `-watch-namespace`.
   See [Helm Values](#helm-values).
 - Let NIC start without access to its IngressClass (#10783). See
@@ -59,6 +59,8 @@ prerequisites clearly.
   needs a cluster-wide Namespace watch.
 - Changing how NIC selects resources by ingress class
   (`HasCorrectIngressClass()`).
+- Supporting `platform` or `tenant` mode through the Helm operator. See
+  [Helm Operator Compatibility](#helm-operator-compatibility).
 
 ## Background: How Kubernetes Scopes an Ingress Controller
 
@@ -81,8 +83,8 @@ The design relies on the following Kubernetes and Helm behaviour.
 - **Helm `crds/`.** Helm installs files in `crds/` before rendering templates,
   never upgrades or deletes them, and ignores only "already exists" errors.
   The API server checks permissions before existence, so a tenant without CRD
-  rights gets "forbidden" even when the CRDs exist. Values can't stop this, so
-  the tenant chart is published without CRDs.
+  rights gets "forbidden" even when the CRDs exist. `--skip-crds` disables this
+  step. Helm values only control template rendering.
 - **Release storage.** Helm stores release state in Secrets in the release
   namespace. Tenants can usually delete Secrets in their own namespace, so a
   platform release should not live there.
@@ -104,7 +106,7 @@ The design relies on the following Kubernetes and Helm behaviour.
 
 ### Install Modes
 
-| `installMode` | Who installs it | Release namespace | Renders |
+| `installMode` | Who installs it | Release namespace | Template output |
 | --- | --- | --- | --- |
 | `full` (default) | Cluster admin | Any | Today's output, unchanged |
 | `platform` | Cluster admin, once per tenant | A platform namespace, not the tenant's | The tenant's IngressClass and the tenant reader ClusterRole and binding |
@@ -113,19 +115,24 @@ The design relies on the following Kubernetes and Helm behaviour.
 Each tenant needs its own `controller.ingressClass.name`. A second platform
 release with the same name fails with a Helm ownership error.
 
-Tenant mode is available from two charts:
+For a tenant install, use `nginx-ingress` with **both** `installMode: tenant`
+and `--skip-crds`. Pass the flag whenever Helm may create the release,
+including with `helm upgrade --install`. GitOps tooling must use its equivalent
+CRD-skip setting. `installMode: tenant` alone still lets Helm attempt to create
+CRDs before it renders the tenant templates. A namespace admin gets a forbidden
+error even if the platform already installed the CRDs.
 
-- **`nginx-ingress-tenant`** is the supported tenant install. It contains no
-  CRDs, so it never attempts CRD writes.
-- **`nginx-ingress` with `installMode: tenant`** is the explicit opt-in for CRD
-  installation. Helm installs the chart's CRDs unless `--skip-crds` is passed,
-  so the installer needs CRD create rights.
+The platform admin applies the CRDs once per cluster and also passes
+`--skip-crds` when installing each `platform` release. The `full` install keeps
+its current behaviour. One chart keeps the existing release process and avoids
+a second artifact to publish and support; the tradeoff is that installers must
+explicitly skip CRDs for the split installation.
 
 ### Helm Values
 
 | Value | Type | Default | Mode | Effect |
 | --- | --- | --- | --- | --- |
-| `installMode` | `full`, `platform` or `tenant` | `full` | All | Selects which resources are rendered. Pinned to `tenant` in `nginx-ingress-tenant`. |
+| `installMode` | `full`, `platform` or `tenant` | `full` | All | Selects which resources the templates render. Helm's `crds/` step is controlled separately by `--skip-crds`. |
 | `platform.tenantNamespace` | string | — | `platform`, required | Namespace of the tenant ServiceAccount that the reader ClusterRole is bound to |
 | `platform.tenantReader.create` | boolean | `true` | `platform` | Renders the tenant reader ClusterRole and its binding |
 | `controller.serviceAccount.name` | string | Chart full name | `tenant`, required; `platform`, required when `platform.tenantReader.create` | Must be the same in the tenant release and its platform release |
@@ -147,9 +154,7 @@ Chart validation (`fail` in `_helpers.tpl`) rejects:
   or the release namespace;
 - `platform` without `platform.tenantNamespace`;
 - `tenant`, or `platform` with `platform.tenantReader.create`, without
-  `controller.serviceAccount.name`;
-- `installMode` other than `tenant` when the chart is `nginx-ingress-tenant`
-  (checked through `.Chart.Name`).
+  `controller.serviceAccount.name`.
 
 ### CLI Flags
 
@@ -207,8 +212,9 @@ controller:
 
 ```yaml
 # Tenant release, installed by an admin of team-a and team-a-apps.
-# helm install nic oci://ghcr.io/nginx/charts/nginx-ingress-tenant \
-#   -n team-a -f tenant-team-a.yaml
+# helm install nic oci://ghcr.io/nginx/charts/nginx-ingress \
+#   -n team-a --skip-crds -f tenant-team-a.yaml
+installMode: tenant
 controller:
   serviceAccount:
     name: nic
@@ -234,7 +240,7 @@ flowchart LR
         PR["installMode: platform<br/>IngressClass + reader<br/>(once per tenant)"]
     end
     subgraph Tenant["Tenant phase (admin of watched namespaces)"]
-        TR["nginx-ingress-tenant chart<br/>(no CRDs)"]
+        TR["nginx-ingress chart<br/>installMode: tenant + --skip-crds"]
         RB["Role + RoleBinding<br/>per watched namespace"]
         NIC["NIC Deployment, Service,<br/>ConfigMaps, Lease"]
     end
@@ -244,15 +250,16 @@ flowchart LR
 ```
 
 The controller already supports namespace scoping: `newNamespacedInformer()`
-creates every informer with `WithNamespace(ns)` for each namespace in
-`-watch-namespace`. This design adds no informers. It changes:
+sets up informers for each namespace in `-watch-namespace`. The custom
+list/watch callbacks and the informer factories use the same namespace.
+This design adds no informers. It changes:
 
 1. **Startup** (`cmd/nginx-ingress/main.go`): the `-ingress-class-validation`
    flag, a CRD discovery check, and clearer messages for "forbidden" errors on
    startup reads.
-2. **Informers** (`internal/k8s/`): a watch error handler on each namespaced
-   informer and the IngressLink informer, so missing namespace permissions are
-   logged by NIC.
+2. **Informers** (`internal/k8s/`): a watch error handler and list/watch wrappers
+   for the informers created by `newNamespacedInformer()` and for IngressLink.
+   See [Startup Behaviour](#startup-behaviour) for when reporting resets.
 3. **Chart**: `installMode`, the tenant Roles, the platform templates, and
    validation. The tenant Role and the reader ClusterRole are built from rule
    fragments in `_helpers.tpl`. The `full` ClusterRole and Role are unchanged,
@@ -263,15 +270,6 @@ creates every informer with `WithNamespace(ns)` for each namespace in
    `deployments/rbac/platform-tenant-reader.yaml` from the chart, and a Helm
    test fails when they're out of date.
    `deployments/rbac/nic-tenant-aggregate.yaml` is written by hand.
-5. **Packaging**: `publish-helm.yml` is a reusable workflow that publishes one
-   chart per call, named by its `chart_name` input. A new `tenant` input
-   removes the `crds` symlink and sets `installMode: tenant` in `values.yaml`
-   before `helm package`, using the same `sed` approach the workflow already
-   uses for values changes. A `nginx-ingress-tenant` job runs after the main
-   chart job in `release-prep.yml` (staging), `release-publish.yml` (Helm repo
-   and OCI, part of `release-gate`) and `image-promotion.yml` (edge, OCI only);
-   the LTS workflows are unchanged. This only repackages the existing chart; it
-   adds no build step.
 
 ### Tenant RBAC
 
@@ -356,9 +354,18 @@ aren't installed are harmless.
   error per resource and namespace, for example
   `missing permission: list and watch ingresses.networking.k8s.io in namespace team-a-apps; check the Role or ClusterRole bound to the NIC ServiceAccount`.
   Further failures for the same resource and namespace are suppressed until a
-  list succeeds. Other errors go to client-go's default handler. This applies
-  in every mode. The following informers keep client-go's default logging
-  instead:
+  list completes, even if its resource version is unchanged. Other errors go
+  to client-go's default handler.
+
+  These informers use list/watch wrappers in every install mode, including
+  `full`, to detect list completion. For a paginated list, completion means
+  receiving the final page. When client-go uses WatchList (enabled by default
+  in v0.37.2), NIC detects completion from the initial-events-end bookmark.
+  One additional goroutine per WatchList stream forwards every event to the
+  reflector for the lifetime of that stream, including events after the
+  bookmark. Ordinary watches are passed through directly.
+
+  The following informers keep client-go's default logging:
   - The `-nginx-configmaps`, `-mgmt-configmap` and `-global-configuration`
     informers: they are built with `cache.NewInformerWithOptions`, which has no
     watch error handler option, and the ConfigMaps are already read once at
@@ -378,8 +385,8 @@ aren't installed are harmless.
     available in tenant mode.
 
 Failures during `helm install`, such as a forbidden Role create, happen before
-NIC runs. `NOTES.txt` for the tenant release lists the prerequisites: CRDs, the
-aggregate manifest, the platform release, and admin in every watched namespace.
+NIC runs. `NOTES.txt` for platform and tenant releases explains when to pass
+`--skip-crds` and lists the platform prerequisites.
 
 ### Rendered Examples
 
@@ -392,18 +399,18 @@ IngressClass        team-a
 ClusterRole         nic-team-a-platform-nginx-ingress-tenant-reader
 ClusterRoleBinding  nic-team-a-platform-nginx-ingress-tenant-reader  -> team-a/nic
 
-# nginx-ingress-tenant, watchNamespace: team-a,team-a-apps
-# (release: nic, fullname: nic-nginx-ingress-tenant)
+# installMode: tenant, watchNamespace: team-a,team-a-apps
+# (release: nic, fullname: nic-nginx-ingress)
 ServiceAccount      team-a/nic
-Role                team-a/nic-nginx-ingress-tenant
-RoleBinding         team-a/nic-nginx-ingress-tenant
-Role                team-a-apps/nic-nginx-ingress-tenant
-RoleBinding         team-a-apps/nic-nginx-ingress-tenant
-ConfigMap           team-a/nic-nginx-ingress-tenant
-ConfigMap           team-a/nic-nginx-ingress-tenant-leader-election
-Lease               team-a/nic-nginx-ingress-tenant-leader-election
-Deployment          team-a/nic-nginx-ingress-tenant-controller
-Service             team-a/nic-nginx-ingress-tenant-controller
+Role                team-a/nic-nginx-ingress
+RoleBinding         team-a/nic-nginx-ingress
+Role                team-a-apps/nic-nginx-ingress
+RoleBinding         team-a-apps/nic-nginx-ingress
+ConfigMap           team-a/nic-nginx-ingress
+ConfigMap           team-a/nic-nginx-ingress-leader-election
+Lease               team-a/nic-nginx-ingress-leader-election
+Deployment          team-a/nic-nginx-ingress-controller
+Service             team-a/nic-nginx-ingress-controller
 ```
 
 Controller arguments in tenant mode:
@@ -411,7 +418,7 @@ Controller arguments in tenant mode:
 ```text
 -ingress-class=team-a
 -watch-namespace=team-a,team-a-apps
--nginx-configmaps=$(POD_NAMESPACE)/nic-nginx-ingress-tenant
+-nginx-configmaps=$(POD_NAMESPACE)/nic-nginx-ingress
 ```
 
 `-ingress-class-validation` is rendered only when it isn't `strict`.
@@ -424,7 +431,7 @@ Controller arguments in tenant mode:
 | Watch scope | All namespaces by default | Listed namespaces, plus the release namespace |
 | Label-based namespace watch | Supported | Not supported |
 | Controller RBAC | One ClusterRole | One Role per watched namespace, plus a read-only ClusterRole |
-| CRDs | Helm `crds/` | Applied by the platform admin; the tenant chart contains none |
+| CRDs | Helm `crds/` | Applied once by the platform admin; pass `--skip-crds` when creating either release |
 | Several controllers in one cluster | Possible, with manual RBAC | One platform release per tenant |
 
 ## Interactions with Other Features
@@ -437,7 +444,7 @@ Controller arguments in tenant mode:
 | App Protect, cert-manager, ExternalDNS, IngressLink | Their CRDs are platform prerequisites | See [Platform Prerequisites](#platform-prerequisites) |
 | Startup Secret flags (`-default-server-tls-secret`, `-wildcard-tls-secret`, PLM Secrets) | Read in the namespace the flag points to | Keep them in the release namespace or a Secret-watched namespace. PLM credentials need a Secret-watched namespace, because they're read through an informer. |
 | `prometheus.serviceMonitor.create` | Creates a `monitoring.coreos.com/v1` ServiceMonitor | The installer needs those rights in `admin`. That's a platform prerequisite if the Prometheus Operator doesn't aggregate them. |
-| Telemetry, license reporting, Agent v3, topology-aware routing | Need the reader ClusterRole. Without it, they behave as today: telemetry and the license report have empty fields, zone routing is off, and Agent v3 exits. Telemetry Service counts are 0 in tenant mode, because tenants can't list Services cluster-wide. | Keep `platform.tenantReader.create: true`, especially with NGINX Plus or Agent v3 |
+| Telemetry, license reporting, Agent v3, topology-aware routing | Need cluster-scoped reads. Without them, telemetry and the license report have empty fields, zone routing is off, and Agent v3 exits if it cannot read `kube-system`. Telemetry Service counts are 0 in tenant mode, because tenants can't list Services cluster-wide. | Keep `platform.tenantReader.create: true`. Agent v3 requires this reader or an equivalent grant to get the `kube-system` Namespace. |
 
 ## Security Model
 
@@ -486,7 +493,33 @@ Expect brief downtime.
 **Upgrading:** Helm doesn't upgrade CRDs in `crds/`. Upgrade in this order:
 CRDs and the aggregate manifest, then platform releases, then tenant releases.
 A newer tenant Role can contain rules that an older aggregate manifest
-doesn't, and its `helm upgrade` then fails with a forbidden error.
+doesn't, and its `helm upgrade` then fails with a forbidden error. Keep
+`--skip-crds` in automation that uses `helm upgrade --install` so it also works
+when the release doesn't exist yet.
+
+### Helm Operator Compatibility
+
+The Helm operator continues to sync the main `nginx-ingress` chart and
+supports `full` mode only. Its chart sync removes the chart's ClusterRole,
+Role and RoleBinding templates and changes the remaining ClusterRoleBinding
+to reference the operator-provided `nginx-ingress-operator-nginx-ingress-admin`
+ClusterRole. This RBAC model stays in place. Use direct Helm installs for the
+platform and tenant phases.
+
+The operator release that bundles this chart will pin `installMode: full`
+in [`watches.yaml`](https://github.com/nginx/nginx-ingress-helm-operator/blob/main/watches.yaml)
+using `overrideValues`. The `NginxIngress` CRD will allow `spec.installMode` to
+be omitted or set to `full` and reject `tenant` and `platform`. This preserves
+existing resources that omit the value and gives users a validation error
+instead of silently converting their request into a `full` install.
+
+Update the operator's
+[`sync-chart.yml`](https://github.com/nginx/nginx-ingress-helm-operator/blob/main/.github/workflows/sync-chart.yml)
+to rewrite `roleRef.name` in `clusterrolebinding.yaml` without relying on a
+line number. The new `full` mode guard shifts that field off line 14, so the
+existing substitution succeeds without changing the binding. Sync will
+render the chart with RBAC enabled and fail unless the binding references
+`nginx-ingress-operator-nginx-ingress-admin`.
 
 ## Delivery Plan
 
@@ -494,22 +527,28 @@ doesn't, and its `helm upgrade` then fails with a forbidden error.
 | --- | --- | --- |
 | 1 | IngressClass validation (#10783) | `-ingress-class-validation` flag, error-returning refactor of `mustValidateIngressClass()`, chart value `controller.ingressClass.validation`, unit and Helm tests |
 | 2 | Startup errors | CRD discovery check that logs missing CRDs, clearer "forbidden" messages on startup reads (including `internal/common_cluster_info`), watch error handler on namespaced informers and the IngressLink informer, unit tests |
-| 3 | Install modes | `installMode`, tenant and platform templates, chart validation, `NOTES.txt`, schema, `make update-rbac-manifests` and the generated `deployments/rbac/tenant-role.yaml` and `platform-tenant-reader.yaml`, hand-written `nic-tenant-aggregate.yaml`, `tenant` input in `publish-helm.yml` and `nginx-ingress-tenant` jobs, Helm tests, `examples/shared-examples/multi-tenant/` |
+| 3 | Install modes | `installMode`, tenant and platform templates, chart validation, `NOTES.txt`, schema, `make update-rbac-manifests` and the generated `deployments/rbac/tenant-role.yaml` and `platform-tenant-reader.yaml`, hand-written `nic-tenant-aggregate.yaml`, Helm tests, `examples/shared-examples/multi-tenant/` |
 | 4 | Integration tests | Tenant install fixtures in `tests/suite/`, Helm in the test image, marker `tenant_install`, one OSS smoke entry, the scenarios in [Integration Tests](#integration-tests) |
 
 Once pull request 1 merges, #10783 is resolved. Pull request 2 adds read-only
 API discovery and log output, and doesn't change whether NIC starts. Pull
 request 3 depends on pull requests 1 and 2. Until it merges, tenant installs
 need manual RBAC. Pull request 4 depends on pull request 3 and adds no
-production code. All four are planned for the 5.8.0 milestone.
+production code.
+
+The Helm operator changes go in a companion PR in
+`nginx/nginx-ingress-helm-operator`. Land the sync fix on the operator's `main`
+branch before the first sync of a chart with the new guard: NIC's release
+workflow dispatches `sync-chart.yml` from `main`. Ship the `full` override and
+CRD validation with the operator release that bundles the new chart.
 
 ### Requirements Traceability
 
 | Requirement | Addressed by |
 | --- | --- |
-| #10640: tenant mode renders only namespace-scoped resources | `installMode: tenant`, the `nginx-ingress-tenant` chart |
+| #10640: tenant mode renders only namespace-scoped resources | `installMode: tenant` in the `nginx-ingress` chart |
 | #10640: platform mode renders cluster-scoped prerequisites | `installMode: platform`, [Platform Prerequisites](#platform-prerequisites) |
-| #10640: tenant mode creates no IngressClass, ClusterRole, ClusterRoleBinding, CRD or webhook unless explicitly enabled | [Install Modes](#install-modes): `nginx-ingress-tenant` contains no CRDs; `nginx-ingress` with `installMode: tenant` is the explicit opt-in; the chart has no webhooks |
+| #10640: tenant mode does not attempt to create IngressClass, ClusterRole, ClusterRoleBinding, CRD or webhook resources unless explicitly enabled | [Install Modes](#install-modes): the tenant templates render no cluster-scoped resources. The supported install also requires `--skip-crds`; `installMode: tenant` alone does not suppress Helm's CRD writes. |
 | #10640: Role and RoleBinding for namespaced permissions | [Tenant RBAC](#tenant-rbac) |
 | #10640: watch a specific namespace | Existing `-watch-namespace`, [Helm Values](#helm-values) |
 | #10640: tenant references a platform-provisioned IngressClass | `controller.ingressClass.name`, [Platform RBAC](#platform-rbac) |
@@ -548,8 +587,6 @@ production code. All four are planned for the 5.8.0 milestone.
     once, with no empty entry;
   - `tenant` with a `watchSecretNamespace` entry outside `watchNamespace` and
     the release namespace fails;
-  - packaging: a copy of the chart with the `tenant` input's edits applied has
-    no CRDs, defaults to `installMode: tenant`, and fails with any other mode;
   - `tenant` rendered templates contain no cluster-scoped kind;
   - `platform` renders only the IngressClass and the reader role and binding,
     and only the reader with `controller.ingressClass.create: false`;
@@ -560,8 +597,10 @@ production code. All four are planned for the 5.8.0 milestone.
   - the two generated manifests in `deployments/rbac/` match a fresh render,
     and `nic-tenant-aggregate.yaml` covers every tenant Role rule; an unscoped
     rule covers a `resourceNames`-scoped one.
-- The `tenant` input in `publish-helm.yml` fails the job if CRDs remain or
-  `installMode: tenant` wasn't set.
+- Helm operator: verify sync against charts with and without the mode guard,
+  regenerate and validate the operator bundle, and verify that an existing
+  `NginxIngress` without `installMode` continues to reconcile. An explicit
+  `full` also reconciles; the API rejects `tenant` and `platform`.
 - Gates: `make test`, `make lint`, and `make test-update-snaps` with snapshot
   changes only for the new cases.
 
@@ -574,11 +613,14 @@ the tenant's namespaces; platform steps run as cluster admin.
 
 - two tenants with their own IngressClasses each serve only their own
   namespaces;
-- a namespace admin installs `nginx-ingress-tenant` with no extra flags; the
-  main chart with `installMode: tenant` and no `--skip-crds` attempts the CRD
-  install and fails for that user;
-- a tenant install with a watched namespace where the installer isn't admin
-  fails with a forbidden error.
+- a namespace admin installs `nginx-ingress` with `installMode: tenant` and
+  `--skip-crds`. Omitting `--skip-crds` fails with a forbidden CRD error even
+  when the CRDs already exist;
+- with `--skip-crds` set, an install that watches a namespace where the
+  installer isn't admin fails on namespaced RBAC;
+- a namespace admin upgrades the tenant release and verifies the ConfigMap
+  update, then uninstalls it. The tenant Service is removed, and the platform
+  IngressClass and reader binding remain.
 
 The other cases (the reader role removed with `validation: skip`, a missing
 CRD, a missing namespace Role) are covered by the unit tests from pull
