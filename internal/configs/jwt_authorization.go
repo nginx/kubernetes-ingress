@@ -238,8 +238,7 @@ func (r jwtClaimRegistry) merge(forked jwtClaimRegistry) {
 	}
 }
 
-// claimConflict returns the conflict if any claim set is owned, in the registry or earlier in sets, by a
-// different claim path, and otherwise the variable keys and claims to register.
+// claimConflict returns a conflict if a variable is owned by a different claim path, else the claims to register.
 func (r jwtClaimRegistry) claimConflict(sets []version2.AuthJWTClaimSet) (map[string]string, string) {
 	pending := make(map[string]string, len(sets))
 	for _, set := range sets {
@@ -273,10 +272,7 @@ func (r jwtClaimRegistry) claimAuthorization(sets []version2.AuthJWTClaimSet) st
 	return ""
 }
 
-// claimRouting registers the claims of a route that matches on JWT claims, and returns the conflict if any
-// claim is already owned by a different path, registering nothing. It runs after every policy is generated,
-// so a routing claim never rejects a policy: reading another claim would only misroute the request, so the
-// route fails closed instead.
+// claimRouting is like claimAuthorization but never takes over an existing owner. It runs after all policies.
 func (r jwtClaimRegistry) claimRouting(sets []version2.AuthJWTClaimSet) string {
 	if r == nil {
 		return ""
@@ -323,8 +319,7 @@ func jwtRequireResetNeeded(location version2.Location, serverAuth *version2.JWTA
 	return location.JWTAuth != nil || location.OIDC
 }
 
-// addJWTRequireResetToEntries applies the jwtRequireResetNeeded rule to the entry locations of JWT routes,
-// which run the ACCESS phase. Entry locations are never ACME challenges and never use OIDC (R3).
+// addJWTRequireResetToEntries applies addJWTRequireReset to JWT route entry locations.
 func addJWTRequireResetToEntries(entries []version2.InternalRedirectLocation, serverAuth *version2.JWTAuth, resetVariable string) bool {
 	needed := false
 	for i := range entries {
