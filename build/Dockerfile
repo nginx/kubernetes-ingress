@@ -101,6 +101,7 @@ ADD --link --chown=101:0 --chmod=0755 build/scripts/f5-repo.sh f5-repo.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/ubi-setup.sh ubi-setup.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/ubi-clean.sh ubi-clean.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/chisel-rootfs.sh chisel-rootfs.sh
+ADD --link --chown=101:0 --chmod=0755 build/scripts/openssl-fips.sh openssl-fips.sh
 
 # Startup is non-deterministic between NGINX Plus reporting usage and licence reporter initialising. This
 # is a workaround to attribute the installation to nic even if licence reporter isn't ready yet.
@@ -1254,10 +1255,31 @@ LABEL org.nginx.kic.image.build.version="binaries"
 COPY --link --from=kic --chown=101:0 /nginx-ingress /
 
 
+############################################# Ubuntu Chisel — OpenSSL FIPS provider for the FIPS images #############################################
+# OpenSSL 3.5.9's FIPS provider has FIPS 140-3 certificate #5586 and includes ML-KEM and ML-DSA. It's built from the release
+# tarball as its security policy describes, on the image's Ubuntu release. The tarball is extracted on the build platform.
+FROM --platform=$BUILDPLATFORM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_IMAGE} AS openssl-fips-source
+ADD --checksum=sha256:603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz /tmp/openssl.tar.gz
+RUN mkdir /openssl && tar -xzf /tmp/openssl.tar.gz -C /openssl --strip-components=1
+
+
+FROM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_IMAGE} AS openssl-fips
+RUN apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y gcc libc6-dev make perl \
+	&& rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=openssl-fips-source,src=/openssl,target=/openssl,rw \
+	cd /openssl \
+	&& ./Configure enable-fips --libdir=lib \
+	&& make -j"$(nproc)" \
+	&& make install_fips DESTDIR=/fips
+
+
 ############################################# Ubuntu Chisel — Ubuntu package stages #############################################
 # Throwaway stages that install NGINX's packages with apt. Nothing ships from them: chisel-rootfs copies the files of NGINX's
 # packages into a root filesystem that Chisel cuts from Ubuntu's archives. They don't reuse the Debian NIC image stages above.
+# The -fips stages add OpenSSL's FIPS provider, see build/scripts/openssl-fips.sh.
 # Used as: CHISEL_OS=chisel-ubuntu | chisel-ubuntu-plus | chisel-ubuntu-plus-nap-v5-agent | chisel-ubuntu-plus-nap-dos
+#          | chisel-ubuntu-plus-fips | chisel-ubuntu-plus-nap-v5-fips-agent | chisel-ubuntu-plus-nap-dos-fips
 FROM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_IMAGE} AS chisel-ubuntu-base
 
 RUN --mount=type=bind,from=nginx-files,src=nginx_signing.key,target=/tmp/nginx_signing.key \
@@ -1363,6 +1385,24 @@ RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode
 	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y app-protect-dos nginx-plus-module-appprotectdos \
 	&& nap-dos.sh \
 	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/app-protect-dos.list
+
+
+FROM chisel-ubuntu-plus AS chisel-ubuntu-plus-fips
+RUN --mount=type=bind,from=openssl-fips,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
+
+
+FROM chisel-ubuntu-plus-nap-v5-agent AS chisel-ubuntu-plus-nap-v5-fips-agent
+RUN --mount=type=bind,from=openssl-fips,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
+
+
+FROM chisel-ubuntu-plus-nap-dos AS chisel-ubuntu-plus-nap-dos-fips
+RUN --mount=type=bind,from=openssl-fips,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
 
 
 ############################################# chisel-nic — NIC binary and setup in the package stage #############################################

@@ -425,6 +425,24 @@ chisel-image-dos-plus: build ## Create Docker image for Ingress Controller (Ubun
 		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
+.PHONY: chisel-image-plus-fips
+chisel-image-plus-fips: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX Plus and FIPS)
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu-plus-fips --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: chisel-image-nap-v5-plus-fips-agent
+chisel-image-nap-v5-plus-fips-agent: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX Plus, NGINX App Protect WAFv5, FIPS and Agent v3)
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu-plus-nap-v5-fips-agent \
+		--build-arg WAF_PACKAGE_REPO=$(WAF_REPO) \
+		--build-arg NAP_WAF_VERSION=$(NAP_WAF_VERSION) \
+		--build-arg NAP_WAF_PLUGIN_VERSION=$(NAP_WAF_PLUGIN_VERSION) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: chisel-image-dos-plus-fips
+chisel-image-dos-plus-fips: build ## Create Docker image for Ingress Controller (Ubuntu 24.04 Chisel with NGINX Plus, NGINX App Protect DoS, FIPS and Agent v3)
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) $(CHISEL_UBUNTU_2404) --build-arg CHISEL_OS=chisel-ubuntu-plus-nap-dos-fips \
+		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
 .PHONY: ubi-image-plus
 ubi-image-plus: build ## Create Docker image for Ingress Controller (UBI with NGINX Plus)
 	$(DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=ubi-10-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION) --build-arg UBI10_PACKAGES_IMAGE=$(UBI10_PACKAGES_IMAGE)

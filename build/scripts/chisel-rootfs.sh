@@ -12,7 +12,8 @@
 # Chisel can't fetch them from pkgs.nginx.com, which needs a client certificate, so their files are copied from SRC,
 # with NIC and the paths NIC's setup scripts create. An Ubuntu package that RELEASE has no "libs" slice for is copied
 # from SRC too and reported, so the image works and the missing slices are listed.
-# Copied packages get a dpkg status.d entry, so image scanners see them next to Chisel's manifest.
+# Copied packages get a dpkg status.d entry, so image scanners see them next to Chisel's manifest. FIPS images also get
+# OpenSSL's FIPS provider and its configuration from SRC (see openssl-fips.sh).
 #
 # It fails if a binary needs a library that OUT doesn't have, if a copied file would replace a file Chisel cut, if
 # NGINX or NIC lost their file capability, or if OUT contains a shell.
@@ -197,6 +198,14 @@ if [[ ${#NGINX_PKGS[@]} -eq 0 ]]; then
 fi
 COPIED=()
 
+# FIPS images: OpenSSL's FIPS provider, its configuration and the openssl.cnf that enables it, which belong to no package
+# (see openssl-fips.sh). Other images keep OpenSSL's built-in defaults: no slice they get has an openssl.cnf.
+FIPS_FILES=()
+fips_module=$(cd "${SRC}" && find usr/lib -path '*/ossl-modules/fips.so' -type f -print -quit)
+if [[ -n ${fips_module} ]]; then
+    FIPS_FILES=("/${fips_module}" /usr/lib/ssl/fipsmodule.cnf /usr/lib/ssl/openssl.cnf)
+fi
+
 assemble() {
     local p t
     rm -rf "${OUT}"
@@ -205,6 +214,7 @@ assemble() {
     manifest >/tmp/chisel-cut.manifest
     for p in "${NGINX_PKGS[@]}" "${COPIED[@]}"; do add_files "${p}"; done
     for p in "${EXTRA_PATHS[@]}"; do copy_path "${p}" -r; done
+    for p in "${FIPS_FILES[@]}"; do copy_path "${p}"; done
     for t in "${SRC}"/*.tmpl; do
         if [[ -e ${t} ]]; then copy_path "/${t##*/}"; fi
     done
@@ -272,6 +282,13 @@ for f in /nginx-ingress /usr/sbin/nginx /usr/sbin/nginx-debug; do
     fi
 done
 
+for f in "${FIPS_FILES[@]}"; do
+    if [[ ! -f ${OUT}${f} || -L ${OUT}${f} ]]; then
+        log "FIPS file ${f} isn't a regular file in the root filesystem" >&2
+        fail=1
+    fi
+done
+
 if [[ ${ALLOW_SHELL} != 1 ]]; then
     while IFS= read -r -d '' f; do
         log "shell in the image: ${f#"${OUT}"}" >&2
@@ -282,5 +299,6 @@ fi
 log "cut ${#SLICES[@]} slices: ${SLICES[*]}"
 log "copied ${#NGINX_PKGS[@]} NGINX packages: ${NGINX_PKGS[*]}"
 log "copied ${#COPIED[@]} Ubuntu packages that have no libs slice: ${COPIED[*]:-none}"
+log "OpenSSL FIPS provider: ${FIPS_FILES[*]:-none}"
 log "rootfs size $(du -sh "${OUT}" | cut -f1)"
 exit "${fail}"
