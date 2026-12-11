@@ -12,7 +12,7 @@
 # Chisel can't fetch them from pkgs.nginx.com, which needs a client certificate, so their files are copied from SRC,
 # with NIC and the paths NIC's setup scripts create. An Ubuntu package that RELEASE has no "libs" slice for is copied
 # from SRC too and reported, so the image works and the missing slices are listed.
-# Copied packages get a dpkg status.d entry, so image scanners see them next to Chisel's manifest. FIPS images also get
+# Copied packages, and the packages Chisel cut, get a dpkg status.d entry, so image scanners see them. FIPS images also get
 # OpenSSL's FIPS provider and its configuration from SRC (see openssl-fips.sh).
 #
 # It fails if a binary needs a library that OUT doesn't have, if a copied file would replace a file Chisel cut, if
@@ -274,6 +274,27 @@ for p in "${NGINX_PKGS[@]}" "${COPIED[@]}"; do
     done
 done
 
+# Trivy doesn't read Chisel's manifest and Docker Scout reads only part of it, so every package Chisel cut also gets a
+# status.d entry: name, version and architecture from the manifest, and the source package from SRC's dpkg database,
+# because Ubuntu's security data is per source package. A scanner then reports a package even if only a slice of it is in
+# the image.
+CUT_PKGS=0
+while read -r name version arch; do
+    [[ -e ${OUT}${statusd}/${name} ]] && continue
+    src=$(dq -W -f='${source:Package}' "${name}" 2>/dev/null || true)
+    {
+        printf 'Package: %s\nStatus: install ok installed\n' "${name}"
+        if [[ -n ${src} && ${src} != "${name}" ]]; then printf 'Source: %s\n' "${src}"; fi
+        printf 'Version: %s\nArchitecture: %s\n' "${version}" "${arch}"
+    } >"${OUT}${statusd}/${name}"
+    CUT_PKGS=$((CUT_PKGS + 1))
+done < <(zstd -dcq "${OUT}/var/lib/chisel/manifest.wall" |
+    sed -nE 's/^\{"kind":"package","name":"([^"]+)","version":"([^"]+)","sha256":"[^"]+","arch":"([^"]+)"\}$/\1 \2 \3/p')
+if [[ ${CUT_PKGS} -eq 0 ]]; then
+    log "found no packages in ${OUT}/var/lib/chisel/manifest.wall" >&2
+    fail=1
+fi
+
 for f in /nginx-ingress /usr/sbin/nginx /usr/sbin/nginx-debug; do
     [[ -e ${OUT}${f} ]] || continue
     if [[ $(getcap "${OUT}${f}") != *cap_net_bind_service* ]]; then
@@ -299,6 +320,7 @@ fi
 log "cut ${#SLICES[@]} slices: ${SLICES[*]}"
 log "copied ${#NGINX_PKGS[@]} NGINX packages: ${NGINX_PKGS[*]}"
 log "copied ${#COPIED[@]} Ubuntu packages that have no libs slice: ${COPIED[*]:-none}"
+log "wrote status.d entries for ${CUT_PKGS} packages from Chisel's manifest"
 log "OpenSSL FIPS provider: ${FIPS_FILES[*]:-none}"
 log "rootfs size $(du -sh "${OUT}" | cut -f1)"
 exit "${fail}"
