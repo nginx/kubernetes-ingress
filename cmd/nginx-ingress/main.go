@@ -127,6 +127,8 @@ func main() {
 
 	checkNamespaces(ctx, kubeClient)
 
+	dynClient, confClient := createCustomClients(ctx, config)
+
 	constLabels := map[string]string{"class": *ingressClass}
 
 	managerCollector, controllerCollector, registry := createManagerAndControllerCollectors(ctx, constLabels)
@@ -166,8 +168,6 @@ func main() {
 			setupPLMStorage(ctx, kubeClient, eventRecorder, pod)
 		}
 	}
-
-	dynClient, confClient := createCustomClients(ctx, config, appProtectV5)
 
 	var agentVersion string
 	if *agent {
@@ -590,13 +590,13 @@ func checkNamespaceExists(ctx context.Context, kubeClient kubernetes.Interface, 
 	}
 }
 
-func createCustomClients(ctx context.Context, config *rest.Config, appProtectV5 bool) (dynamic.Interface, k8s_nginx.Interface) {
+func createCustomClients(ctx context.Context, config *rest.Config) (dynamic.Interface, k8s_nginx.Interface) {
 	l := nl.LoggerFromContext(ctx)
 	var dynClient dynamic.Interface
 	var err error
 	if *appProtectDos || *appProtect || *ingressLink != "" {
 		dynCfg := config
-		if *appProtect && appProtectV5 && *plmStorageURL == "" {
+		if *appProtect && *plmStorageURL == "" {
 			dynCfg = dynConfigWithLegacyAppProtectWarningFilter(config)
 		}
 		dynClient, err = dynamic.NewForConfig(dynCfg)
@@ -736,8 +736,8 @@ func warnIfAppProtectV4(ctx context.Context, appProtectV5 bool, recorder record.
 
 // dynConfigWithLegacyAppProtectWarningFilter returns a shallow copy of config
 // whose warning handler drops API deprecation headers emitted for the legacy
-// appprotect.f5.com/v1beta1 watches in WAF v5 non-PLM mode, while forwarding
-// all other warnings unchanged.
+// appprotect.f5.com/v1beta1 watches when PLM is disabled, while forwarding all
+// other warnings unchanged.
 func dynConfigWithLegacyAppProtectWarningFilter(config *rest.Config) *rest.Config {
 	dynCfg := rest.CopyConfig(config)
 	filter := newAppProtectV1beta1WarningFilter(dynCfg)

@@ -2652,11 +2652,15 @@ func (lbc *LoadBalancerController) syncIngress(task task) {
 // appprotect.f5.com/* annotations (without PLM; PLM warns via PolicyWarnings in
 // createIngressEx because legacy annotations are ignored when PLM is enabled).
 func (lbc *LoadBalancerController) warnLegacyAppProtectIngressAnnotations(l *slog.Logger, ing *networking.Ingress) {
-	if ing == nil || !lbc.appProtectEnabled || lbc.plmEnabled || !lbc.HasCorrectIngressClass(ing) {
+	if ing == nil || !lbc.appProtectEnabled || lbc.plmEnabled {
 		return
 	}
 	presentWAFAnnotations := configs.GetAppProtectAnnotations(ing.Annotations)
 	if len(presentWAFAnnotations) == 0 {
+		return
+	}
+	class, _ := ingressClassForIngress(ing)
+	if class != lbc.ingressClass {
 		return
 	}
 	msg := fmt.Sprintf(
@@ -2670,7 +2674,8 @@ func (lbc *LoadBalancerController) warnLegacyAppProtectIngressAnnotations(l *slo
 }
 
 // plmIgnoredAppProtectAnnotations returns the legacy App Protect policy/log
-// reference annotations that createIngressEx skips when PLM is enabled.
+// reference and log-destination annotations that createIngressEx skips when PLM
+// is enabled.
 func plmIgnoredAppProtectAnnotations(annotations map[string]string) []string {
 	var ignored []string
 	if annotations[configs.AppProtectPolicyAnnotation] != "" {
@@ -2678,6 +2683,9 @@ func plmIgnoredAppProtectAnnotations(annotations map[string]string) []string {
 	}
 	if annotations[configs.AppProtectLogConfAnnotation] != "" {
 		ignored = append(ignored, configs.AppProtectLogConfAnnotation)
+	}
+	if annotations[configs.AppProtectLogConfDstAnnotation] != "" {
+		ignored = append(ignored, configs.AppProtectLogConfDstAnnotation)
 	}
 	return ignored
 }
@@ -5364,10 +5372,8 @@ func (lbc *LoadBalancerController) HasCorrectIngressClass(obj interface{}) bool 
 	case *conf_v1.Policy:
 		class = obj.Spec.IngressClass
 	case *networking.Ingress:
-		class = obj.Annotations[ingressClassKey]
-		if class == "" && obj.Spec.IngressClassName != nil {
-			class = *obj.Spec.IngressClassName
-		} else if class != "" {
+		class, fromAnnotation := ingressClassForIngress(obj)
+		if fromAnnotation {
 			// the annotation takes precedence over the field
 			nl.Warnf(lbc.Logger, "Using the DEPRECATED annotation 'kubernetes.io/ingress.class'. The 'ingressClassName' field will be ignored.")
 		}
@@ -5378,6 +5384,19 @@ func (lbc *LoadBalancerController) HasCorrectIngressClass(obj interface{}) bool 
 	}
 
 	return class == lbc.ingressClass || class == ""
+}
+
+// ingressClassForIngress returns the effective ingress class for ing (with the
+// legacy kubernetes.io/ingress.class annotation taking precedence over
+// spec.ingressClassName) and reports whether it came from the annotation.
+func ingressClassForIngress(ing *networking.Ingress) (class string, fromAnnotation bool) {
+	if class = ing.Annotations[ingressClassKey]; class != "" {
+		return class, true
+	}
+	if ing.Spec.IngressClassName != nil {
+		return *ing.Spec.IngressClassName, false
+	}
+	return "", false
 }
 
 // isHealthCheckEnabled checks if health checks are enabled so we can only query pods if enabled.

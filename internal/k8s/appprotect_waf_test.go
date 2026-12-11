@@ -1233,6 +1233,15 @@ func TestWarnLegacyAppProtectIngressAnnotations(t *testing.T) {
 			ingressClassName:  &nginxClass,
 			annotations:       map[string]string{},
 		},
+		{
+			name:              "legacy ingress.class annotation without WAF annotations emits no warning",
+			appProtectEnabled: true,
+			plmEnabled:        false,
+			ingressClassName:  nil,
+			annotations: map[string]string{
+				ingressClassKey: nginxClass,
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -1291,6 +1300,43 @@ func TestWarnLegacyAppProtectIngressAnnotations(t *testing.T) {
 	}
 }
 
+func TestWarnLegacyAppProtectIngressAnnotationsDoesNotLogIngressClassDeprecation(t *testing.T) {
+	t.Parallel()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	recorder := record.NewFakeRecorder(5)
+	lbc := &LoadBalancerController{
+		Logger:            logger,
+		recorder:          recorder,
+		appProtectEnabled: true,
+		plmEnabled:        false,
+		ingressClass:      "nginx",
+	}
+	ing := &networking.Ingress{
+		ObjectMeta: meta_v1.ObjectMeta{
+			Name:      "cafe-ingress",
+			Namespace: "default",
+			Annotations: map[string]string{
+				ingressClassKey:                    "nginx",
+				configs.AppProtectEnableAnnotation: "True",
+			},
+		},
+	}
+
+	lbc.warnLegacyAppProtectIngressAnnotations(logger, ing)
+
+	if strings.Contains(logBuf.String(), ingressClassKey) {
+		t.Errorf("warnLegacyAppProtectIngressAnnotations() logged duplicate %s deprecation warning: %q", ingressClassKey, logBuf.String())
+	}
+	if !strings.Contains(logBuf.String(), configs.AppProtectEnableAnnotation) {
+		t.Errorf("log output %q missing %q", logBuf.String(), configs.AppProtectEnableAnnotation)
+	}
+	if len(recorder.Events) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(recorder.Events))
+	}
+}
+
 func TestPLMIgnoredAppProtectAnnotations(t *testing.T) {
 	t.Parallel()
 
@@ -1316,14 +1362,25 @@ func TestPLMIgnoredAppProtectAnnotations(t *testing.T) {
 			want: []string{configs.AppProtectPolicyAnnotation},
 		},
 		{
-			name: "both policy and log conf annotations are reported in deterministic order",
+			name: "log destination annotation alone is reported as ignored under PLM",
 			annotations: map[string]string{
-				configs.AppProtectLogConfAnnotation: "default/logconf",
-				configs.AppProtectPolicyAnnotation:  "default/dataguard-alarm",
+				configs.AppProtectLogConfDstAnnotation: "stderr",
+			},
+			want: []string{configs.AppProtectLogConfDstAnnotation},
+		},
+		{
+			name: "policy, log conf, and log destination annotations are reported in deterministic order",
+			annotations: map[string]string{
+				configs.AppProtectLogConfDstAnnotation: "syslog:server=127.0.0.1:514",
+				configs.AppProtectLogConfAnnotation:    "default/logconf",
+				configs.AppProtectPolicyAnnotation:     "default/dataguard-alarm",
+				configs.AppProtectEnableAnnotation:     "True",
+				configs.AppProtectLogEnableAnnotation:  "True",
 			},
 			want: []string{
 				configs.AppProtectPolicyAnnotation,
 				configs.AppProtectLogConfAnnotation,
+				configs.AppProtectLogConfDstAnnotation,
 			},
 		},
 	}

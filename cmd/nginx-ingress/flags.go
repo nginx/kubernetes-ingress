@@ -464,7 +464,7 @@ func mustValidateFlags(ctx context.Context) {
 		if appProtectLogLevelValidationError != nil {
 			nl.Fatalf(l, "Invalid value for app-protect-log-level: %v", *appProtectLogLevel)
 		}
-		nl.Warnf(l, "The -app-protect-log-level flag is deprecated (WAF v4 only) and will be removed in a future release. Migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM): %s", configs.WAFV4MigrationGuideURL)
+		nl.Warnf(l, "The -app-protect-log-level flag is deprecated (WAF v4 only) and will be removed in a future release. Remove this flag if already running WAF v5, or migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM): %s", configs.WAFV4MigrationGuideURL)
 	}
 
 	if *enableTLSPassthrough && !*enableCustomResources {
