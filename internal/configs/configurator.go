@@ -3,6 +3,7 @@ package configs
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -1295,15 +1296,19 @@ func (cnf *Configurator) UpdateEndpoints(ingExes []*IngressEx) (Warnings, error)
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
 	allWarnings := newWarnings()
+	var errs []error
+	wrote := false
 
-	for i, ingEx := range ingExes {
+	for _, ingEx := range ingExes {
 		_, warnings, err := cnf.addOrUpdateIngress(ingEx)
 		if err != nil {
-			if i > 0 {
+			if wrote {
 				cnf.deferReload() // an earlier resource was already written
 			}
-			return allWarnings, fmt.Errorf("error adding or updating ingress %v/%v: %w", ingEx.Ingress.Namespace, ingEx.Ingress.Name, err)
+			errs = append(errs, fmt.Errorf("error adding or updating ingress %v/%v: %w", ingEx.Ingress.Namespace, ingEx.Ingress.Name, err))
+			continue
 		}
+		wrote = true
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
@@ -1317,14 +1322,14 @@ func (cnf *Configurator) UpdateEndpoints(ingExes []*IngressEx) (Warnings, error)
 
 	if cnf.isPlus && !reloadPlus && !cnf.plusWritesSuppressed() {
 		nl.Debug(l, "No need to reload nginx")
-		return allWarnings, nil
+		return allWarnings, errors.Join(errs...)
 	}
 
 	if err := cnf.Reload(nginx.ReloadForEndpointsUpdate); err != nil {
-		return allWarnings, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err)
+		errs = append(errs, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err))
 	}
 
-	return allWarnings, nil
+	return allWarnings, errors.Join(errs...)
 }
 
 // UpdateEndpointsMergeableIngress updates endpoints in NGINX configuration for a mergeable Ingress resource.
@@ -1332,16 +1337,20 @@ func (cnf *Configurator) UpdateEndpointsMergeableIngress(mergeableIngresses []*M
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
 	allWarnings := newWarnings()
+	var errs []error
+	wrote := false
 
 	for i := range mergeableIngresses {
 		mergeableIng := mergeableIngresses[i]
 		_, warnings, err := cnf.addOrUpdateMergeableIngress(mergeableIngresses[i])
 		if err != nil {
-			if i > 0 {
+			if wrote {
 				cnf.deferReload() // an earlier resource was already written
 			}
-			return allWarnings, fmt.Errorf("error adding or updating mergeableIngress %v/%v: %w", mergeableIngresses[i].Master.Ingress.Namespace, mergeableIngresses[i].Master.Ingress.Name, err)
+			errs = append(errs, fmt.Errorf("error adding or updating mergeableIngress %v/%v: %w", mergeableIngresses[i].Master.Ingress.Namespace, mergeableIngresses[i].Master.Ingress.Name, err))
+			continue
 		}
+		wrote = true
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
@@ -1364,14 +1373,14 @@ func (cnf *Configurator) UpdateEndpointsMergeableIngress(mergeableIngresses []*M
 
 	if cnf.isPlus && !reloadPlus && !cnf.plusWritesSuppressed() {
 		nl.Debug(l, "No need to reload nginx")
-		return allWarnings, nil
+		return allWarnings, errors.Join(errs...)
 	}
 
 	if err := cnf.Reload(nginx.ReloadForEndpointsUpdate); err != nil {
-		return allWarnings, fmt.Errorf("error reloading NGINX when updating endpoints for %v: %w", mergeableIngresses, err)
+		errs = append(errs, fmt.Errorf("error reloading NGINX when updating endpoints for %v: %w", mergeableIngresses, err))
 	}
 
-	return allWarnings, nil
+	return allWarnings, errors.Join(errs...)
 }
 
 // UpdateEndpointsForVirtualServers updates endpoints in NGINX configuration for the VirtualServer resources.
@@ -1379,15 +1388,19 @@ func (cnf *Configurator) UpdateEndpointsForVirtualServers(virtualServerExes []*V
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
 	allWarnings := newWarnings()
+	var errs []error
+	wrote := false
 
-	for i, vs := range virtualServerExes {
+	for _, vs := range virtualServerExes {
 		_, warnings, _, err := cnf.addOrUpdateVirtualServer(vs)
 		if err != nil {
-			if i > 0 {
+			if wrote {
 				cnf.deferReload() // an earlier resource was already written
 			}
-			return allWarnings, fmt.Errorf("error adding or updating VirtualServer %v/%v: %w", vs.VirtualServer.Namespace, vs.VirtualServer.Name, err)
+			errs = append(errs, fmt.Errorf("error adding or updating VirtualServer %v/%v: %w", vs.VirtualServer.Namespace, vs.VirtualServer.Name, err))
+			continue
 		}
+		wrote = true
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
@@ -1401,14 +1414,14 @@ func (cnf *Configurator) UpdateEndpointsForVirtualServers(virtualServerExes []*V
 
 	if cnf.isPlus && !reloadPlus && !cnf.plusWritesSuppressed() {
 		nl.Debug(l, "No need to reload nginx")
-		return allWarnings, nil
+		return allWarnings, errors.Join(errs...)
 	}
 
 	if err := cnf.Reload(nginx.ReloadForEndpointsUpdate); err != nil {
-		return allWarnings, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err)
+		errs = append(errs, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err))
 	}
 
-	return allWarnings, nil
+	return allWarnings, errors.Join(errs...)
 }
 
 func (cnf *Configurator) updatePlusEndpointsForVirtualServer(virtualServerEx *VirtualServerEx) error {
@@ -1468,16 +1481,20 @@ func getExternalAuthPort(exAuth *conf_v1.ExternalAuth) int {
 func (cnf *Configurator) UpdateEndpointsForTransportServers(transportServerExes []*TransportServerEx) error {
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
+	var errs []error
+	wrote := false
 
-	for i, tsEx := range transportServerExes {
+	for _, tsEx := range transportServerExes {
 		// Ignore warnings here as no new warnings should appear when updating Endpoints for TransportServers
 		_, _, err := cnf.addOrUpdateTransportServer(tsEx)
 		if err != nil {
-			if i > 0 {
+			if wrote {
 				cnf.deferReload() // an earlier resource was already written
 			}
-			return fmt.Errorf("error adding or updating TransportServer %v/%v: %w", tsEx.TransportServer.Namespace, tsEx.TransportServer.Name, err)
+			errs = append(errs, fmt.Errorf("error adding or updating TransportServer %v/%v: %w", tsEx.TransportServer.Namespace, tsEx.TransportServer.Name, err))
+			continue
 		}
+		wrote = true
 		if cnf.isPlus {
 			err := cnf.updatePlusEndpointsForTransportServer(tsEx)
 			if err != nil {
@@ -1489,12 +1506,12 @@ func (cnf *Configurator) UpdateEndpointsForTransportServers(transportServerExes 
 
 	if cnf.isPlus && !reloadPlus && !cnf.plusWritesSuppressed() {
 		nl.Debug(l, "No need to reload nginx")
-		return nil
+		return errors.Join(errs...)
 	}
 	if err := cnf.Reload(nginx.ReloadForEndpointsUpdate); err != nil {
-		return fmt.Errorf("error reloading NGINX when updating endpoints: %w", err)
+		errs = append(errs, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (cnf *Configurator) updatePlusEndpointsForTransportServer(transportServerEx *TransportServerEx) error {

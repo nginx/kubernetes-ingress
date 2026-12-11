@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -476,6 +478,52 @@ func (m *recordingFakeManager) UpdateServersInPlus(upstream string, servers []st
 	return nil
 }
 
+// endpointFailureManager simulates per-resource config write failures, such as a
+// config that `nginx -t` rejects under -enable-config-safety. CreateConfig and
+// CreateStreamConfig fail for any name in failNames and record every successful write.
+// Reloads and Plus API writes are counted by the embedded recordingBatchManager.
+type endpointFailureManager struct {
+	*recordingBatchManager
+	failNames map[string]bool
+	mu        sync.Mutex
+	written   []string
+}
+
+func newEndpointFailureManager(failNames ...string) *endpointFailureManager {
+	m := &endpointFailureManager{
+		recordingBatchManager: newRecordingBatchManager(),
+		failNames:             map[string]bool{},
+	}
+	for _, name := range failNames {
+		m.failNames[name] = true
+	}
+	return m
+}
+
+func (m *endpointFailureManager) record(name string) (bool, error) {
+	if m.failNames[name] {
+		return false, fmt.Errorf("simulated config write failure for %s", name)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.written = append(m.written, name)
+	return true, nil
+}
+
+func (m *endpointFailureManager) CreateConfig(name string, _ []byte) (bool, error) {
+	return m.record(name)
+}
+
+func (m *endpointFailureManager) CreateStreamConfig(name string, _ []byte) (bool, error) {
+	return m.record(name)
+}
+
+func (m *endpointFailureManager) wasWritten(name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Contains(m.written, name)
+}
+
 func TestUpdatePlusExternalAuthEndpoints(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -618,6 +666,157 @@ func TestUpdateEndpointsMergeableIngressFailsWithInvalidTemplate(t *testing.T) {
 	_, err := cnf.UpdateEndpointsMergeableIngress(mergeableIngresses)
 	if err == nil {
 		t.Errorf("UpdateEndpointsMergeableIngress returned \n%v, but expected \n%v", nil, "template execution error")
+	}
+}
+
+// endpointFailureKind describes one UpdateEndpoints* function under test.
+type endpointFailureKind struct {
+	name       string
+	configName func(name string) string
+	update     func(cnf *Configurator, names []string) error
+	apiWrites  func(m *endpointFailureManager) int32
+}
+
+// endpointFailureVariant describes one ordering of healthy and failing resources.
+type endpointFailureVariant struct {
+	name        string
+	isPlus      bool
+	order       []string
+	wantReloads int32
+	wantAPI     bool
+}
+
+func namedCafeIngressEx(name string) *IngressEx {
+	ingEx := createCafeIngressEx()
+	ingEx.Ingress.Name = name
+	return &ingEx
+}
+
+func namedMergeableCafeIngress(name string) *MergeableIngresses {
+	m := createMergeableCafeIngress()
+	m.Master.Ingress.Name = name
+	return m
+}
+
+func namedCafeVSEx(name string) *VirtualServerEx {
+	vsEx := cafeVSExWithEndpoints("10.0.0.1:80")
+	vsEx.VirtualServer.Name = name
+	return vsEx
+}
+
+func namedDNSTSEx(name string) *TransportServerEx {
+	tsEx := dnsTSExWithEndpoints("10.0.0.1:5353")
+	tsEx.TransportServer.Name = name
+	return tsEx
+}
+
+func buildEach[T any](names []string, build func(string) T) []T {
+	out := make([]T, 0, len(names))
+	for _, n := range names {
+		out = append(out, build(n))
+	}
+	return out
+}
+
+// TestUpdateEndpointsContinuesPastFailingResource checks that with -enable-config-safety,
+// a resource whose config fails to rebuild during an EndpointSlice update must not stop
+// the remaining resources from being updated, or stop NGINX from being reloaded or
+// updated via the Plus API.
+func TestUpdateEndpointsContinuesPastFailingResource(t *testing.T) {
+	t.Parallel()
+
+	httpAPIWrites := func(m *endpointFailureManager) int32 { return m.updateServersInPlus.Load() }
+
+	kinds := []endpointFailureKind{
+		{
+			name: "Ingress",
+			configName: func(name string) string {
+				return objectMetaToFileName(&namedCafeIngressEx(name).Ingress.ObjectMeta)
+			},
+			update: func(cnf *Configurator, names []string) error {
+				_, err := cnf.UpdateEndpoints(buildEach(names, namedCafeIngressEx))
+				return err
+			},
+			apiWrites: httpAPIWrites,
+		},
+		{
+			name: "MergeableIngress",
+			configName: func(name string) string {
+				return objectMetaToFileName(&namedMergeableCafeIngress(name).Master.Ingress.ObjectMeta)
+			},
+			update: func(cnf *Configurator, names []string) error {
+				_, err := cnf.UpdateEndpointsMergeableIngress(buildEach(names, namedMergeableCafeIngress))
+				return err
+			},
+			apiWrites: httpAPIWrites,
+		},
+		{
+			name: "VirtualServer",
+			configName: func(name string) string {
+				return getFileNameForVirtualServer(namedCafeVSEx(name).VirtualServer)
+			},
+			update: func(cnf *Configurator, names []string) error {
+				_, err := cnf.UpdateEndpointsForVirtualServers(buildEach(names, namedCafeVSEx))
+				return err
+			},
+			apiWrites: httpAPIWrites,
+		},
+		{
+			name: "TransportServer",
+			configName: func(name string) string {
+				return getFileNameForTransportServer(namedDNSTSEx(name).TransportServer)
+			},
+			update: func(cnf *Configurator, names []string) error {
+				return cnf.UpdateEndpointsForTransportServers(buildEach(names, namedDNSTSEx))
+			},
+			apiWrites: func(m *endpointFailureManager) int32 { return m.updateStreamServers.Load() },
+		},
+	}
+
+	variants := []endpointFailureVariant{
+		{name: "oss/bad first", isPlus: false, order: []string{"bad", "good"}, wantReloads: 1, wantAPI: false},
+		{name: "plus/bad first", isPlus: true, order: []string{"bad", "good"}, wantReloads: 0, wantAPI: true},
+		// The good resource was written before the failure, so deferReload forces a reload.
+		{name: "plus/good first", isPlus: true, order: []string{"good", "bad"}, wantReloads: 1, wantAPI: true},
+		// Nothing was written before either failure, so no reload is forced.
+		{name: "plus/two bad first", isPlus: true, order: []string{"bad", "bad2", "good"}, wantReloads: 0, wantAPI: true},
+	}
+
+	for _, k := range kinds {
+		for _, v := range variants {
+			t.Run(k.name+"/"+v.name, func(t *testing.T) {
+				t.Parallel()
+				checkUpdateEndpointsPastFailure(t, k, v)
+			})
+		}
+	}
+}
+
+func checkUpdateEndpointsPastFailure(t *testing.T, k endpointFailureKind, v endpointFailureVariant) {
+	t.Helper()
+
+	badNames := slices.DeleteFunc(slices.Clone(v.order), func(n string) bool { return n == "good" })
+	mgr := newEndpointFailureManager(buildEach(badNames, k.configName)...)
+	cnf := createTestConfiguratorWithManager(t, mgr)
+	cnf.isPlus = v.isPlus
+
+	err := k.update(cnf, v.order)
+	if err == nil {
+		t.Fatal("expected an error naming the failing resources, got nil")
+	}
+	for _, bad := range badNames {
+		if !strings.Contains(err.Error(), "/"+bad+":") {
+			t.Errorf("error %q does not name failing resource %q", err, bad)
+		}
+	}
+	if good := k.configName("good"); !mgr.wasWritten(good) {
+		t.Errorf("config %q for the healthy resource was not written; written: %v", good, mgr.written)
+	}
+	if got := mgr.reloads.Load(); got != v.wantReloads {
+		t.Errorf("reloads = %d, want %d", got, v.wantReloads)
+	}
+	if got := k.apiWrites(mgr); (got > 0) != v.wantAPI {
+		t.Errorf("Plus API writes = %d, want any: %t", got, v.wantAPI)
 	}
 }
 
