@@ -131,6 +131,10 @@ NIC prints a startup warning when set. Requires -plm-storage-url.`)
 
 	versionFlag = flag.Bool("version", false, "Print the version, git-commit hash and build date and exit")
 
+	copyNginxConfigTo = flag.String("copy-nginx-config-to", "",
+		`Copy the contents of /etc/nginx to the given directory and exit.
+	The Helm chart's init container uses it to fill a writable /etc/nginx when the root filesystem is read-only, because images without a shell have no "cp".`)
+
 	mainTemplatePath = flag.String("main-template-path", "",
 		`Path to the main NGINX configuration template. (default for NGINX "nginx.tmpl"; default for NGINX Plus "nginx-plus.tmpl")`)
 
@@ -303,6 +307,14 @@ func parseFlags() {
 	flag.Parse()
 
 	if *versionFlag { // printed in main
+		os.Exit(0)
+	}
+
+	if *copyNginxConfigTo != "" {
+		if err := copyDir(nginxConfigDir, *copyNginxConfigTo, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to copy %s to %s: %v\n", nginxConfigDir, *copyNginxConfigTo, err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 }

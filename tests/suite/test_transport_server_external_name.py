@@ -9,8 +9,8 @@ from suite.utils.resources_utils import (
     delete_namespace,
     delete_service,
     get_events,
-    get_file_contents,
     get_first_pod_name,
+    get_ic_file_contents,
     replace_configmap_from_yaml,
     wait_before_test,
 )
@@ -103,7 +103,7 @@ class TestTransportServerStatus:
         wait_before_test()
         nginx_file_path = f"/etc/nginx/nginx.conf"
         nginx_conf = ""
-        nginx_conf = get_file_contents(
+        nginx_conf = get_ic_file_contents(
             kube_apis.v1, nginx_file_path, ts_externalname_setup.ic_pod_name, ingress_controller_prerequisites.namespace
         )
         resolver_count = nginx_conf.count("resolver kube-dns.kube-system.svc.cluster.local;")
@@ -115,7 +115,7 @@ class TestTransportServerStatus:
         retry = 0
         while f"{ts_externalname_setup.external_host}:5353" not in ts_conf and retry < 5:
             wait_before_test()
-            ts_conf = get_file_contents(
+            ts_conf = get_ic_file_contents(
                 kube_apis.v1,
                 ts_file_path,
                 ts_externalname_setup.ic_pod_name,

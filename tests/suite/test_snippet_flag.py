@@ -8,8 +8,8 @@ from suite.utils.resources_utils import (
     create_ingress_from_yaml,
     delete_ingress,
     get_events,
-    get_file_contents,
     get_first_pod_name,
+    get_ic_file_contents,
 )
 
 
@@ -36,7 +36,7 @@ class TestSnippetAnnotation:
         pod_namespace = ingress_controller_prerequisites.namespace
         pod_name = get_first_pod_name(kube_apis.v1, ingress_controller_prerequisites.namespace, IC_SELECTOR)
         file_path = f"/etc/nginx/conf.d/{test_namespace}-{ingress_name}.conf"
-        result_conf = get_file_contents(kube_apis.v1, file_path, pod_name, pod_namespace)
+        result_conf = get_ic_file_contents(kube_apis.v1, file_path, pod_name, pod_namespace)
         snippet_annotation = "tcp_nodelay on;"
         assert snippet_annotation in result_conf, f"failed to find snippet ({snippet_annotation}) in nginx conf"
 

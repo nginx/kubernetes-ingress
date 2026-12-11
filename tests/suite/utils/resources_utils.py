@@ -27,7 +27,15 @@ from kubernetes.client import (
 from kubernetes.client.rest import ApiException
 from kubernetes.stream import stream
 from more_itertools import first
-from settings import DEPLOYMENTS, NGX_REG, PROJECT_ROOT, RECONFIGURATION_DELAY, TEST_DATA, WAF_V5_VERSION
+from settings import (
+    DEPLOYMENTS,
+    FILE_READER_IMAGE,
+    NGX_REG,
+    PROJECT_ROOT,
+    RECONFIGURATION_DELAY,
+    TEST_DATA,
+    WAF_V5_VERSION,
+)
 from suite.utils.ssl_utils import create_sni_session
 
 E2E_RUN_ID_LABEL = "e2e.nginx.org/run-id"
@@ -958,7 +966,7 @@ def delete_testing_namespaces(v1: CoreV1Api) -> []:
         delete_namespace(v1, namespace.metadata.name)
 
 
-def get_file_contents(v1: CoreV1Api, file_path, pod_name, pod_namespace, print_log=False) -> str:
+def get_file_contents(v1: CoreV1Api, file_path, pod_name, pod_namespace, print_log=False, container=None) -> str:
     """
     Execute 'cat file_path' command in a pod.
 
@@ -967,6 +975,7 @@ def get_file_contents(v1: CoreV1Api, file_path, pod_name, pod_namespace, print_l
     :param pod_namespace: pod namespace
     :param file_path: an absolute path to a file in the pod
     :param print_log: bool to decide if print log or not
+    :param container: container to run cat in, the first container if None
     :return: str
     """
     command = ["cat", file_path]
@@ -979,6 +988,7 @@ def get_file_contents(v1: CoreV1Api, file_path, pod_name, pod_namespace, print_l
                 pod_name,
                 pod_namespace,
                 command=command,
+                container=container,
                 stderr=True,
                 stdin=False,
                 stdout=True,
@@ -994,6 +1004,58 @@ def get_file_contents(v1: CoreV1Api, file_path, pod_name, pod_namespace, print_l
     if print_log:
         print("\nFile contents:\n" + result_conf)
     return result_conf
+
+
+def ensure_file_reader(v1: CoreV1Api, pod_name, pod_namespace) -> str:
+    """
+    Start an ephemeral container that can read the files of the first container in a pod.
+
+    The reader shares the process namespace of that container and reads its files through /proc/1/root.
+    The Ingress Controller binaries have file capabilities, so its processes aren't dumpable,
+    and the reader needs root with SYS_PTRACE to open that path.
+    A restarted container gets a new process namespace, so the reader name includes the restart count.
+
+    :param v1: CoreV1Api
+    :param pod_name: pod name
+    :param pod_namespace: pod namespace
+    :return: str, the name of the reader container
+    """
+    pod = v1.read_namespaced_pod(pod_name, pod_namespace)
+    target = pod.spec.containers[0].name
+    restarts = next((s.restart_count for s in pod.status.container_statuses or [] if s.name == target), 0)
+    name = f"file-reader-{restarts}"
+    if not any(c.name == name for c in pod.spec.ephemeral_containers or []):
+        reader = {
+            "name": name,
+            "image": FILE_READER_IMAGE,
+            "command": ["sleep", "86400"],
+            "targetContainerName": target,
+            "securityContext": {"runAsUser": 0, "runAsNonRoot": False, "capabilities": {"add": ["SYS_PTRACE"]}},
+        }
+        v1.patch_namespaced_pod_ephemeralcontainers(
+            pod_name, pod_namespace, {"spec": {"ephemeralContainers": [reader]}}
+        )
+    for _ in range(120):
+        statuses = v1.read_namespaced_pod(pod_name, pod_namespace).status.ephemeral_container_statuses or []
+        if any(s.name == name and s.state.running for s in statuses):
+            return name
+        time.sleep(1)
+    raise TimeoutError(f"Container {name} of pod {pod_namespace}/{pod_name} didn't start")
+
+
+def get_ic_file_contents(v1: CoreV1Api, file_path, pod_name, pod_namespace, print_log=False) -> str:
+    """
+    Get the contents of a file in the Ingress Controller container. The image doesn't need cat.
+
+    :param v1: CoreV1Api
+    :param file_path: an absolute path to a file in the Ingress Controller container
+    :param pod_name: pod name
+    :param pod_namespace: pod namespace
+    :param print_log: bool to decide if print log or not
+    :return: str
+    """
+    reader = ensure_file_reader(v1, pod_name, pod_namespace)
+    return get_file_contents(v1, f"/proc/1/root{file_path}", pod_name, pod_namespace, print_log, reader)
 
 
 def nginx_reload(v1: CoreV1Api, pod_name, pod_namespace) -> str:
@@ -1055,12 +1117,12 @@ def get_nginx_template_conf(v1: CoreV1Api, ic_namespace, ic_pod_name=None, print
     if ic_pod_name is None:
         ic_pod_name = get_first_pod_name(v1, ic_namespace, IC_SELECTOR)
     file_path = "/etc/nginx/nginx.conf"
-    return get_file_contents(v1, file_path, ic_pod_name, ic_namespace, print_log)
+    return get_ic_file_contents(v1, file_path, ic_pod_name, ic_namespace, print_log)
 
 
 def get_default_server_conf(v1: CoreV1Api, pod_name, pod_namespace, print_log=False) -> str:
     """Get the contents of _default-server.conf from the IC pod."""
-    return get_file_contents(v1, "/etc/nginx/conf.d/_default-server.conf", pod_name, pod_namespace, print_log)
+    return get_ic_file_contents(v1, "/etc/nginx/conf.d/_default-server.conf", pod_name, pod_namespace, print_log)
 
 
 def get_ingress_nginx_template_conf(v1: CoreV1Api, ingress_namespace, ingress_name, pod_name, pod_namespace) -> str:
@@ -1075,7 +1137,7 @@ def get_ingress_nginx_template_conf(v1: CoreV1Api, ingress_namespace, ingress_na
     :return: str
     """
     file_path = f"/etc/nginx/conf.d/{ingress_namespace}-{ingress_name}.conf"
-    return get_file_contents(v1, file_path, pod_name, pod_namespace)
+    return get_ic_file_contents(v1, file_path, pod_name, pod_namespace)
 
 
 def get_vs_nginx_template_conf(v1: CoreV1Api, vs_namespace, vs_name, pod_name, pod_namespace, print_log=False) -> str:
@@ -1091,7 +1153,7 @@ def get_vs_nginx_template_conf(v1: CoreV1Api, vs_namespace, vs_name, pod_name, p
     :return: str
     """
     file_path = f"/etc/nginx/conf.d/vs_{vs_namespace}_{vs_name}.conf"
-    return get_file_contents(v1, file_path, pod_name, pod_namespace, print_log)
+    return get_ic_file_contents(v1, file_path, pod_name, pod_namespace, print_log)
 
 
 def get_ts_nginx_template_conf(
@@ -1109,7 +1171,7 @@ def get_ts_nginx_template_conf(
     :return: str
     """
     file_path = f"/etc/nginx/stream-conf.d/ts_{resource_namespace}_{resource_name}.conf"
-    return get_file_contents(v1, file_path, pod_name, pod_namespace, print_log)
+    return get_ic_file_contents(v1, file_path, pod_name, pod_namespace, print_log)
 
 
 def extract_block(nginx_config, block_name):
@@ -1383,13 +1445,14 @@ def create_ingress_controller_wafv5(
                     "name": "init-nginx-ingress",
                     "image": cli_arguments["image"],
                     "imagePullPolicy": "IfNotPresent",
-                    "command": ["cp", "-vdR", "/etc/nginx/.", "/mnt/etc"],
+                    "command": ["/nginx-ingress", "-copy-nginx-config-to=/mnt/etc"],
                     "securityContext": {
                         "allowPrivilegeEscalation": False,
                         "readOnlyRootFilesystem": True,
                         "runAsUser": 101,  # nginx
                         "runAsNonRoot": True,
-                        "capabilities": {"drop": ["ALL"]},
+                        # /nginx-ingress has this file capability, so it can only run if the container may have it
+                        "capabilities": {"drop": ["ALL"], "add": ["NET_BIND_SERVICE"]},
                     },
                     "volumeMounts": [{"mountPath": "/mnt/etc", "name": "nginx-etc"}],
                 }
