@@ -1,0 +1,2 @@
+{{- /* Whether the mirror labels the whole page as Enterprise only. */ -}}
+{{- return strings.HasPrefix (strings.TrimSpace .RawContent) (printf "**%s**" site.Params.enterpriseLabel) -}}

@@ -1,0 +1,231 @@
+# Configuration for hack/website/mirror, which copies the NGINX Ingress Controller docs from the
+# docs repository behind docs.f5.com into the read-only mirror in website/. See hack/website/README.md.
+#
+# Files are copied byte for byte. The only change the mirror makes is to add the Enterprise label
+# where the docs themselves say that a feature needs NGINX Plus. Every rule below must quote or
+# point at that wording in docs.f5.com: never mark a feature as Enterprise from the NIC code.
+#
+# The sync fails when an exclude, a page, or a rule for a single page no longer matches anything,
+# or labels a different number of places than its count, because the docs changed. Update or remove
+# the entry then. Give a count to every entry that names several headings or rows, so that losing one
+# of them fails the sync too.
+upstream:
+  # Directory below content/ that holds the NGINX Ingress Controller docs.
+  product: nic
+  # Where docs.f5.com publishes them. The mirror never records commits or pull requests of the docs repository.
+  site: https://docs.f5.com/nginx-ingress-controller/
+  # Paths, relative to content/nic, that the mirror leaves out. Links to them go to docs.f5.com.
+  exclude:
+    # NGINX Ingress Controller LTS only ships with NGINX Plus.
+    - lts/**
+    # Installation with manifests: the mirror documents installation with Helm.
+    - install/manifests.md
+
+enterprise:
+  label: "**[available in Enterprise only]**"
+  # Pages, relative to content/nic, that only apply to NGINX Plus. They get the label once, at the
+  # top of the page. A trailing /** matches a whole section.
+  pages:
+    # changelog/_index.md: "To use F5 WAF for NGINX with NGINX Ingress Controller, you must have NGINX Plus",
+    # and -enable-app-protect "Requires -nginx-plus" for the current and legacy integrations.
+    - integrations/waf/**
+    # integrations/app-protect-dos/installation.md: "To use F5 DoS for NGINX with NGINX Ingress Controller,
+    # you must have NGINX Plus".
+    - integrations/app-protect-dos/**
+    # "Use Helm to Install NGINX Ingress Controller with NGINX Plus".
+    - install/helm/plus.md
+    # "NGINX Plus Ingress Controller requires a valid JSON Web Token (JWT)".
+    - install/license-secret.md
+    # "download an F5 NGINX Plus Ingress Controller image from the official F5 Docker registry".
+    - install/images/registry-download.md
+    # "add an F5 NGINX Plus Ingress Controller image from the F5 Docker registry".
+    - install/images/add-image-to-cluster.md
+    # "The Service Insight feature is available only for F5 NGINX Plus".
+    - logging-and-monitoring/service-insight.md
+    # "how F5 NGINX Plus can extend the functionality of F5 NGINX Ingress Controller".
+    - overview/nginx-plus.md
+    # Sends F5 WAF for NGINX metrics, and F5 WAF for NGINX needs NGINX Plus (see integrations/waf above).
+    - tutorials/security-monitoring.md
+    # "When using F5 NGINX Ingress Controller with NGINX Plus, it is required to pass ... --mgmt-configmap". Its keys
+    # set up the license token and usage reporting of install/license-secret.md (above).
+    - configuration/global-configuration/mgmt-configmap-resource.md
+    # Customizes the OIDC policy, which "uses the reference implementation of NGINX Plus as a relying party for OpenID
+    # Connect authentication" (policy-reference.md).
+    - tutorials/oidc-custom-configuration.md
+  # Table rows whose first cell matches, on the given page. The label goes after the first cell.
+  # Regular expressions here and in headings are case-sensitive.
+  rows:
+    # "Annotations that start with nginx.com are only supported with NGINX Plus".
+    - page: configuration/ingress-resources/advanced-configuration-with-annotations.md
+      match: ^\*nginx\.com/
+    # oidc and waf: see the OIDC and WAF headings below. oidcNative: "This feature is only available with NGINX Plus"
+    # (policy-reference.md).
+    - page: configuration/policy-resource/policy-specification.md
+      match: ^\[`(oidc|oidcNative|waf)`\]
+      count: 3
+    # nginxplus: "Deploys NGINX Ingress Controller for NGINX Plus". enableOIDC: "Enable OIDC policies" (see the OIDC
+    # heading below). enableWeightChangesDynamicReload: -weight-changes-dynamic-reload "Requires -nginx-plus".
+    - page: install/helm/parameters.md
+      match: ^\*\*controller\.(nginxplus|enableOIDC|enableWeightChangesDynamicReload)\*\*$
+      count: 3
+    # The Management ConfigMap (see pages above).
+    - page: install/helm/parameters.md
+      match: ^\*\*controller\.mgmt\..+\*\*$
+    # F5 DoS for NGINX and F5 WAF for NGINX (see pages above).
+    - page: install/helm/parameters.md
+      match: ^\*\*controller\.appprotectdos\..+\*\*$
+    - page: install/helm/parameters.md
+      match: ^\*\*controller\.appprotect\..+\*\*$
+    # "Expose NGINX Plus Service Insight endpoint".
+    - page: install/helm/parameters.md
+      match: ^\*\*serviceInsight\..+\*\*$
+    # Make targets that build "an Alpine-based image with NGINX Plus" and the like.
+    - page: install/build.md
+      match: ^_[a-z0-9-]+-plus(-fips)?_$
+    # Keys that set F5 DoS for NGINX and F5 WAF for NGINX directives (see pages above). The first entry that matches a
+    # row labels it.
+    - page: configuration/global-configuration/configmap-resource.md
+      match: ^[*`]app-protect-dos-[a-z-]+[*`]$
+    - page: configuration/global-configuration/configmap-resource.md
+      match: ^[*`]app-protect-[a-z-]+[*`]$
+    # "A reference to a DosProtectedResource" of F5 DoS for NGINX (see pages above), in VirtualServer, its routes and
+    # VirtualServerRoute subroutes.
+    - page: configuration/virtualserver-and-virtualserverroute-resources.md
+      match: ^``dos``$
+      count: 3
+    # "The name of the backup service of type ExternalName", and "For NGINX Plus only, services of type ExternalName are
+    # also supported" (virtualserver-and-virtualserverroute-resources.md).
+    - page: configuration/virtualserver-and-virtualserverroute-resources.md
+      match: ^``(backup|backupPort)``$
+      count: 2
+    - page: configuration/transportserver-resource.md
+      match: ^``(backup|backupPort)``$
+      count: 2
+  # Headings whose whole section needs NGINX Plus, on the given page. The label goes on its own line under the heading
+  # and covers the section.
+  headings:
+    # OIDC: "To use OIDC, turn on zone synchronization. If you don't set up zone synchronization, NGINX Plus fails to
+    # reload", and zone-sync is "NGINX Plus Required" (configmap-resource.md).
+    # WAF: "To use F5 WAF for NGINX with NGINX Ingress Controller, you must have NGINX Plus" (integrations/waf).
+    - page: configuration/policy-resource/policy-reference.md
+      match: ^## (OIDC|WAF)$
+      count: 2
+    # -nginx-plus: "Enable support for NGINX Plus". -mgmt-configmap: "If using NGINX Plus, a Management ConfigMap must
+    # be set". -enable-oidc: "Enables OIDC policies" (see OIDC above).
+    - page: configuration/global-configuration/command-line-arguments.md
+      match: ^### -(nginx-plus|mgmt-configmap|enable-oidc)\s
+      count: 3
+    # "The Service Insight feature is available only for F5 NGINX Plus".
+    - page: configuration/global-configuration/command-line-arguments.md
+      match: ^### -(enable-service-insight|service-insight-listen-port|service-insight-tls-secret)\s
+      count: 3
+    # -plm-storage-*: "Applies to: Current F5 WAF for NGINX integration".
+    - page: configuration/global-configuration/command-line-arguments.md
+      match: ^### -plm-storage-[a-z-]+\s
+    # Zone Sync: its keys are "NGINX Plus Required". OIDC: keys of the OIDC policy (see OIDC above).
+    - page: configuration/global-configuration/configmap-resource.md
+      match: ^### (Zone Sync|OIDC \(OpenID Connect\) (Timeouts|ZoneSizes))$
+      count: 3
+    # "The appprotect.f5.com annotations require an NGINX Ingress Controller deployment with F5 WAF for NGINX turned
+    # on", and "The App Protect DoS annotations only work if the App Protect DoS module is installed" (see pages above).
+    - page: configuration/ingress-resources/advanced-configuration-with-annotations.md
+      match: ^### (F5 WAF for NGINX \{#app-protect\}|App Protect DoS)$
+      count: 2
+    # "NGINX Plus images include NGINX Plus", and F5 WAF for NGINX needs NGINX Plus (see pages above).
+    - page: technical-specifications.md
+      match: ^(### Images with NGINX Plus|## Supported F5 WAF for NGINX versions)$
+      count: 2
+    # "Place your NGINX Plus license files (nginx-repo.crt and nginx-repo.key) in the project's root folder".
+    - page: install/build.md
+      match: ^### For NGINX Plus$
+      count: 2
+    # "NGINX Ingress Controller with NGINX Plus has the following differences".
+    - page: overview/design.md
+      match: ^### Differences with NGINX Plus$
+    # "NGINX Plus comes with a dashboard that reports key load-balancing and performance metrics" (status-page.md).
+    - page: logging-and-monitoring/status-page.md
+      match: ^## Accessing Live Activity Monitoring Dashboard$
+    - page: troubleshooting/troubleshoot-common.md
+      match: ^### Check the Live Activity Monitoring Dashboard$
+    # "If you're using NGINX Plus with NGINX Ingress Controller, you should read the Create a license Secret topic to
+    # set up your NGINX Plus license".
+    - page: install/upgrade.md
+      match: ^### Create License secret$
+    # The match of the health check, which "is only supported with NGINX Plus".
+    - page: configuration/transportserver-resource.md
+      match: ^### Upstream\.Healthcheck\.Match$
+  # Case-insensitive Go regular expressions for the wording that docs.f5.com uses to say that a
+  # feature needs NGINX Plus. They are checked per table cell, list item, heading and paragraph line,
+  # outside code blocks. A rule with a page only applies to that page. The first matching placement wins:
+  #   unit      the expression must match a whole sentence; the label goes in front of the line, or after the
+  #             first cell of a table row.
+  #   after     the label goes straight after each match.
+  #   sentence  the label goes in front of the sentence that contains the match.
+  rules:
+    - placement: unit
+      match: >-
+        (note: )?(this feature is )?(only (available|supported)|(available|supported) only|supported|available)
+        (in|with|for) (F5 )?NGINX Plus( only)?
+    - placement: unit
+      match: (F5 )?NGINX Plus( & .+)? required
+    - placement: unit
+      match: requires (F5 )?NGINX Plus
+    - placement: unit
+      match: requires \[-nginx-plus\]\(#cmdoption-nginx-plus\)( and .+)?
+    - placement: after
+      match: \((F5 )?NGINX Plus only\)
+    - placement: after
+      match: \((requires|needs) (F5 )?NGINX Plus\)
+    - placement: sentence
+      match: (only|exclusively) (available|supported) (in|with|for|using) (the )?(F5 )?NGINX Plus
+    - placement: sentence
+      match: (available|supported) only (in|with|for) (F5 )?NGINX Plus
+    - placement: sentence
+      match: \bNGINX Plus only([,.;]|$)
+    - placement: sentence
+      match: (must|need to) (have|use) (F5 )?NGINX Plus
+    # "WAF is a Plus-only feature".
+    - placement: sentence
+      match: \bPlus-only\b
+    # Steps for NGINX Plus only: "If you're using NGINX Plus, get the NGINX Ingress Controller JWT", "If your deployment
+    # used NGINX Plus, you should also remove the secrets", "For NGINX Plus users, download the certificate", "For NGINX
+    # Plus Ingress Controller, view ...". They must start with a capital letter, so they start a sentence.
+    - placement: sentence
+      match: (?-i:If) ((you're|you are|you|your deployment) )?(using|use|used|want to use) (F5 )?\[?NGINX Plus\b
+    - placement: sentence
+      match: (?-i:For) (F5 )?NGINX Plus (users|Ingress Controller)\b
+    - placement: sentence
+      match: '^\*\*(F5 )?NGINX Plus Ingress Controller\*\*:'
+    # "Additionally, with the NGINX Plus, you can specify a custom string value".
+    - placement: sentence
+      match: with (the )?(F5 )?NGINX Plus, you can
+    # "NGINX Plus comes with a dashboard", "F5 DoS for NGINX comes with a dashboard".
+    - placement: sentence
+      match: (?-i:(F5 )?NGINX Plus|F5 (WAF|DoS) for NGINX) comes with
+    # "When you turn on the zone sync feature with NGINX Plus, NGINX Ingress Controller synchronizes the rate limiting
+    # zone across all replicas".
+    - page: configuration/policy-resource/policy-reference.md
+      placement: sentence
+      match: zone sync feature\].* with NGINX Plus,
+    # "NGINX Plus. When NGINX Ingress Controller uses NGINX Plus, it doesn't reload NGINX Plus for changes to
+    # Endpoints".
+    - page: overview/design.md
+      placement: unit
+      match: \*NGINX Plus\*
+    # "F5 WAF for NGINX resources (APPolicies, APLogConfs, APUserSigs)" (see pages above).
+    - page: overview/design.md
+      placement: sentence
+      match: \[F5 WAF for NGINX resources\]
+    # "For NGINX Plus, change the image.repository and image.tag values and change nginxPlus to True".
+    - page: install/operator.md
+      placement: sentence
+      match: (?-i:For NGINX Plus), change
+    # "There is a Grafana dashboard for NGINX Plus metrics".
+    - page: logging-and-monitoring/prometheus.md
+      placement: sentence
+      match: Grafana dashboard for NGINX Plus metrics
+    # The list of "Supported policy types": jwt "Requires NGINX Plus", and see the policy-specification.md rows above.
+    - page: configuration/policy-resource/policy-specification.md
+      placement: unit
+      match: '`(jwt|oidc|oidcNative|waf)`'
+      count: 4

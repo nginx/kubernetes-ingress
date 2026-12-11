@@ -1,0 +1,12 @@
+{{- $current := .current -}}
+<ul>
+{{- range .pages }}
+{{- $here := eq . $current }}
+<li>
+{{- if $here }}<b>{{ .LinkTitle }}</b>{{ else }}<a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
+{{- if and .IsSection (or $here ($current.IsDescendant .)) }}
+{{- with .Pages.ByWeight }}{{ partial "nav.html" (dict "pages" . "current" $current) }}{{ end }}
+{{- end -}}
+</li>
+{{- end }}
+</ul>

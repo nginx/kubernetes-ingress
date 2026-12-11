@@ -47,6 +47,7 @@ For any change, ask:
 - [ ] Does it affect config generation? → Add a snapshot fixture that exercises the change, then run `make test-update-snaps`
 - [ ] Does it change telemetry data types? → Run `make telemetry-schema`
 - [ ] Does user-controlled data reach NGINX config? → Verify sanitization path exists and is tested
+- [ ] Does it change user-facing behaviour? → Say so in the PR description for the docs team; `website/` is a read-only copy of docs.f5.com (`nic-website`)
 
 ## Definition of Done
 
@@ -69,7 +70,7 @@ Do not report a task as complete until every applicable box is ticked. These are
 
 | Scope | Indicators | Action |
 | --- | --- | --- |
-| Trivial | Typo, docs, comment fix | Fix directly, no plan needed |
+| Trivial | Typo, docs, comment fix (never in the read-only `website/`) | Fix directly, no plan needed |
 | Small | Single layer, <50 lines, no API change | Brief plan → implement → test |
 | Medium | 2-3 layers, new field or annotation | Detailed plan → implement layer by layer → test each |
 | Large | New subsystem, new policy type, cross-cutting | Write plan document → get approval → implement in stages |

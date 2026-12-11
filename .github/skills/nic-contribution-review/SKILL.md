@@ -51,6 +51,7 @@ Report every unmet check in one `Gate:` comment, then stop.
 In the same comment, without failing the gate, call out:
 
 - Changes under `.github/workflows/`, `.github/actions/`, `.github/scripts/`, `build/`, `hack/` or the `Makefile`. `/approve-pipeline-run` copies fork code to an in-repo branch whose CI runs with repository secrets, so a maintainer must read those lines before approving.
+- Changes under `website/`: it is a read-only copy of the docs published at docs.f5.com, and CI rejects changes from anyone but the docs sync bot and maintainers. Ask the author to drop them; the docs team owns the content.
 - Changes to reviewer instructions: `.github/copilot-instructions.md` (also `AGENTS.md` and `CLAUDE.md`), `.github/instructions/`, `.github/skills/` (also `.agents/skills/` and `.claude/skills/`) or `.github/prompts/`. Copilot reads these from the pull request branch, so state that this review ran on the pull request's own copy of the rules and needs a maintainer review against `main`.
 
 Link <https://github.com/nginx/kubernetes-ingress/blob/main/CONTRIBUTING.md#open-a-pull-request> for the issue rule and <https://github.com/nginx/kubernetes-ingress/blob/main/CONTRIBUTING.md#using-ai-tools> for the description, testing and AI assistance rules.
@@ -67,7 +68,7 @@ These companions belong to the same change. Never flag them as scope creep:
 | A `.tmpl` file or template struct | The OSS or Plus sibling, the v1 or v2 counterpart when the feature applies to both, fixtures, `__snapshots__` |
 | `charts/nginx-ingress/values.yaml` | `values.schema.json`, chart testdata, helmunit cases and snapshots, the deployment, daemonset and statefulset templates |
 | Telemetry data types | Regenerated `internal/telemetry/*_generated.go` and `data.avdl` |
-| Any behaviour change | Its tests, new markers in `pyproject.toml`, docs and examples for the same feature, the `go.mod` and `go.sum` lines it needs |
+| Any behaviour change | Its tests, new markers in `pyproject.toml`, docs (never the read-only `website/`) and examples for the same feature, the `go.mod` and `go.sum` lines it needs |
 
 Signs of more than one change:
 

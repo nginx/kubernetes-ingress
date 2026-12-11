@@ -21,7 +21,7 @@ get_docker_md5() {
 }
 
 get_go_code_md5() {
-  find . -type f \( -name "*.go" -o -name go.mod -o -name go.sum -o -name "*.tmpl" -o -name "version.txt" \) -not -path "./site*"  -exec md5sum {} + | LC_ALL=C sort  | md5sum | awk '{ print $1 }'
+  find . -type f \( -name "*.go" -o -name go.mod -o -name go.sum -o -name "*.tmpl" -o -name "version.txt" \) -not -path "./site*" -not -path "./hack/website/*" -exec md5sum {} + | LC_ALL=C sort  | md5sum | awk '{ print $1 }'
 }
 
 get_tests_md5() {
@@ -67,7 +67,7 @@ get_k8s_latest_version() {
 
 # Outputs non_code_only=true if every changed file is docs or repo tooling that no image build or test reads
 get_non_code_only() {
-  code_files=$(git diff --name-only HEAD^ | grep -Ev '(\.md$|^docs/|^examples/)' |
+  code_files=$(git diff --name-only HEAD^ | grep -Ev '(\.md$|^docs/|^examples/|^website/|^hack/website/)' |
     grep -Ev '^(\.pre-commit-config\.yaml|renovate\.json|\.github/ISSUE_TEMPLATE/.*)$')
   if [ -z "$code_files" ]; then
     echo "non_code_only=true"

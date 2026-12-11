@@ -1,0 +1,3 @@
+{{- /* Page body, with the Enterprise label styled. */ -}}
+{{- $label := site.Params.enterpriseLabel -}}
+{{- replace .Content (printf "<strong>%s</strong>" $label) (printf "<strong class=\"enterprise\">%s</strong>" $label) | safeHTML -}}

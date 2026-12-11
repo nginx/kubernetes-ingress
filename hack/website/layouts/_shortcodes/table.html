@@ -1,0 +1,2 @@
+{{- /* Wraps a Markdown table. Rendered here because the docs call it with both {{< >}} and {{% %}}. */ -}}
+{{ .Inner | .Page.RenderString (dict "display" "block") }}

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{{- $product := site.GetPage "/nic" }}
+<title>{{ .Title }}{{ if and $product (ne . $product) }} | {{ $product.Title }}{{ end }}</title>
+{{- with .Description }}
+<meta name="description" content="{{ . }}">
+{{- end }}
+{{- /* docs.f5.com is the source of truth, so search engines should credit it. */}}
+<link rel="canonical" href="{{ partial "canonical.html" . }}">
+{{- with resources.Get "style.css" }}
+{{- with . | minify | fingerprint }}
+<link rel="stylesheet" href="{{ .RelPermalink }}" integrity="{{ .Data.Integrity }}">
+{{- end }}
+{{- end }}
+<link rel="icon" href="{{ "favicon.svg" | relURL }}" type="image/svg+xml">
+</head>
+<body>
+<div id="main">
+{{ partial "menu.html" . }}
+<div id="content">
+{{ block "main" . }}{{ end }}
+</div>
+</div>
+</body>
+</html>

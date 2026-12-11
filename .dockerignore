@@ -4,6 +4,7 @@ grafana
 tests/.pytest_cache
 tests/__pycache__
 hack
+website
 .git/modules
 .git/rr-cache
 .git/logs

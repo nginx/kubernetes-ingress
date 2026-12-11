@@ -1,0 +1,23 @@
+{{- /* Shows a file from GitHub. Files from the main branch of this repository are read locally. */ -}}
+{{- $url := .Get 0 -}}
+{{- $opts := .Get 1 | default "" -}}
+{{- $local := "https://raw.githubusercontent.com/nginx/kubernetes-ingress/refs/heads/main/" -}}
+{{- $code := "" -}}
+{{- if strings.HasPrefix $url $local -}}
+  {{- with resources.Get (path.Join "kubernetes-ingress" (strings.TrimPrefix $local $url)) }}{{ $code = .Content }}{{ end -}}
+{{- end -}}
+{{- if not $code -}}
+  {{- with try (resources.GetRemote $url) -}}
+    {{- if .Err }}{{ warnf "%s: ghcode %s: %s" $.Page.File.Path $url .Err }}
+    {{- else }}{{ with .Value }}{{ $code = .Content }}{{ end }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- $hl := "noClasses=false" -}}
+{{- with $opts }}{{ $hl = printf "%s,%s" $hl . }}{{ end -}}
+{{- $lang := path.Ext $url | strings.TrimPrefix "." -}}
+{{- if eq $lang "yml" }}{{ $lang = "yaml" }}{{ end -}}
+{{- if $code -}}
+{{ transform.Highlight (strings.TrimRight "\n" $code) $lang $hl }}
+{{- else -}}
+<p><a href="{{ $url }}">{{ path.Base $url }}</a></p>
+{{- end -}}

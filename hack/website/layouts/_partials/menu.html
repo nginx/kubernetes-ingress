@@ -1,0 +1,13 @@
+{{- /* Right-hand menu in the style of nginx.org: the top-level sections, with the
+       branch that holds the current page expanded, and the same page on docs.f5.com. */ -}}
+<div id="menu">
+{{- with site.GetPage "/nic" }}
+<h1><a href="{{ .RelPermalink }}">{{ .Title }}</a></h1>
+<div>
+{{ partial "nav.html" (dict "pages" .Pages.ByWeight "current" $) }}
+{{- end }}
+<ul>
+<li><a href="{{ partial "canonical.html" . }}">docs.f5.com</a></li>
+</ul>
+</div>
+</div>

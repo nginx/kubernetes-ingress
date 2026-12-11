@@ -1,0 +1,64 @@
+name: Publish docs website
+
+# Builds the read-only docs mirror in website/ with hack/website and publishes it to GitHub Pages.
+# Off until the WEBSITE_PUBLISH repository variable is "true" and Pages uses GitHub Actions as its
+# source. See hack/website/README.md.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - website/**
+      - hack/website/**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build docs website
+    if: github.repository == 'nginx/kubernetes-ingress' && (vars.WEBSITE_PUBLISH == 'true')
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Build the website
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: make website-build HUGO_ARGS="--minify --baseURL ${BASE_URL}/"
+
+      - name: Upload the website
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: hack/website/public
+
+  deploy:
+    name: Deploy docs website
+    if: github.repository == 'nginx/kubernetes-ingress' && (vars.WEBSITE_PUBLISH == 'true')
+    needs: build
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

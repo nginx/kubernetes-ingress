@@ -1,0 +1,8 @@
+{{- /* Map from the docs.f5.com path of every mirrored page, such as /nginx-ingress-controller/install/, to its URL here. Call with partialCached. */ -}}
+{{- $base := (urls.Parse site.BaseURL).Path -}}
+{{- $urls := dict -}}
+{{- range site.Pages -}}
+  {{- $path := printf "/%s" (strings.TrimPrefix $base .RelPermalink) -}}
+  {{- $urls = merge $urls (dict $path .RelPermalink) -}}
+{{- end -}}
+{{- return $urls -}}

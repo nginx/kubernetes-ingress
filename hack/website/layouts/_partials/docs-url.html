@@ -1,0 +1,8 @@
+{{- /* URL on docs.f5.com of an upstream content path, such as /nim/deploy/install.md. */ -}}
+{{- $p := . | strings.TrimPrefix "/" | strings.TrimSuffix ".md" | strings.TrimSuffix "_index" | strings.TrimSuffix "/" -}}
+{{- $parts := split $p "/" -}}
+{{- $section := index $parts 0 -}}
+{{- $prefix := index site.Params.sections $section | default (printf "/%s" $section) -}}
+{{- $url := path.Join "/" $prefix (delimit (after 1 $parts) "/") -}}
+{{- if ne $url "/" }}{{ $url = printf "%s/" $url }}{{ end -}}
+{{- printf "%s%s" site.Params.docsBaseURL (lower $url) -}}

@@ -1,0 +1,4 @@
+{{- $url := .Get "titleUrl" -}}
+{{- if strings.HasPrefix $url "/" }}{{ $url = partial "site-url.html" $url }}{{ end -}}
+<li><a href="{{ $url }}">{{ .Get "title" }}</a><br>{{ .InnerDeindent | strings.TrimSpace | .Page.RenderString }}</li>
+{{- /* chomp */ -}}

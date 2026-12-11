@@ -22,6 +22,7 @@ ignores:
   - "**/venv/**" # Ignore Python virtualenvs without leading dot (e.g. tests/venv)
   - ".local/**"
   - ".opencode/**"
+  - "website/**" # Read-only copy of the docs published at docs.f5.com
 
 # Fix any fixable errors
 fix: true

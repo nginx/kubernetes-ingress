@@ -1,0 +1,16 @@
+{{- /* Call-out box. docs.f5.com titles it with the title parameter, or else with the class. */ -}}
+{{- $class := "note" -}}
+{{- $title := "" -}}
+{{- if .IsNamedParams -}}
+  {{- $class = .Get "class" | default "note" -}}
+  {{- $title = .Get "title" | default "" -}}
+{{- else -}}
+  {{- with .Get 0 }}{{ $class = . }}{{ end -}}
+  {{- with .Get 1 }}{{ $title = . }}{{ end -}}
+{{- end -}}
+{{- $class = lower $class -}}
+<div class="callout {{ $class }}">
+<p class="callout-title">{{ $title | default (strings.FirstUpper $class) }}</p>
+{{ .InnerDeindent | strings.TrimSpace | .Page.RenderString (dict "display" "block") }}
+</div>
+{{- /* chomp */ -}}

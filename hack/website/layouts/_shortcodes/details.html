@@ -1,0 +1,8 @@
+{{- /* Called with {{% %}}, so Hugo renders the inner Markdown. */ -}}
+{{- $open := .Get "open" -}}
+<details{{ if or (eq $open true) (eq $open "true") }} open{{ end }}>
+<summary>{{ .Get "summary" }}</summary>
+
+{{ .InnerDeindent }}
+
+</details>

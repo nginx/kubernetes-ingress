@@ -240,6 +240,85 @@ jobs:
           export PATH=$PATH:$(go env GOPATH)/bin
           make telemetry-schema && git diff --name-only --exit-code internal/telemetry
 
+  website:
+    name: Docs website
+    if: (github.repository == 'nginx/kubernetes-ingress' || github.repository == 'nginx/kubernetes-ingress-internal')
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # website/ is a read-only mirror of the docs published at docs.f5.com. Only the docs sync bot and
+      # maintainers (write access) change it. A failed lookup counts as no access, which only matters when
+      # the pull request changes website/.
+      - name: Get the pull request author's permission
+        id: author
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const username = context.payload.pull_request.user.login;
+            try {
+              const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                username,
+              });
+              core.setOutput("permission", data.permission);
+            } catch (error) {
+              core.warning(`Could not get the permission of ${username}: ${error.message}`);
+              core.setOutput("permission", "none");
+            }
+
+      - name: Check that website/ is not changed by hand
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_PERMISSION: ${{ steps.author.outputs.permission }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          WEBSITE_SYNC_BOT: ${{ vars.WEBSITE_SYNC_BOT || 'nic-create-pr[bot]' }}
+        run: hack/website/check-read-only.sh "$BASE_SHA" "$HEAD_SHA"
+
+      - name: Test the read-only check
+        run: hack/website/check-read-only_test.sh
+
+      - name: Setup Golang Environment
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check website/ against its manifest
+        run: make website-verify
+
+      # Unit Tests skip the mirror tool, which is left out of go_code_md5.
+      - name: Test the mirror tool
+        run: go test ./hack/website/...
+
+      - name: Check if the website changed
+        id: changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          changed=true
+          if [ ! -d website ]; then
+            changed=false # Nobody has synced website/ yet.
+          elif [ -n "$BASE_SHA" ] && git diff --quiet "$BASE_SHA...$HEAD_SHA" -- website hack/website Makefile; then
+            changed=false
+          fi
+          echo "changed=${changed}" >> "$GITHUB_OUTPUT"
+
+      - name: Build the website
+        if: steps.changed.outputs.changed == 'true'
+        run: make website-build
+
   unit-tests:
     name: Unit Tests
     if: (github.repository == 'nginx/kubernetes-ingress' || github.repository == 'nginx/kubernetes-ingress-internal')
@@ -871,7 +950,7 @@ jobs:
     if: (github.repository == 'nginx/kubernetes-ingress' || github.repository == 'nginx/kubernetes-ingress-internal') && (!cancelled())
     runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
     name: Final CI Results
-    needs: [tag-stable, build-artifacts, smoke-tests-oss, smoke-tests-plus, smoke-tests-nap, package-tests, helm-tests, staticcheck, govulncheck]
+    needs: [tag-stable, build-artifacts, smoke-tests-oss, smoke-tests-plus, smoke-tests-nap, package-tests, helm-tests, staticcheck, govulncheck, website]
     steps:
       - run: |
           tagResult="${{ needs.tag-stable.result }}"
@@ -883,6 +962,10 @@ jobs:
           buildArtifactsResult="${{ needs.build-artifacts.result }}"
           staticcheckResult="${{ needs.staticcheck.result }}"
           govulncheckResult="${{ needs.govulncheck.result }}"
+          websiteResult="${{ needs.website.result }}"
+          if [[ $websiteResult != "success" ]]; then
+            exit 1
+          fi
           if [[ $tagResult != "success" && $tagResult != "skipped" ]]; then
             exit 1
           fi

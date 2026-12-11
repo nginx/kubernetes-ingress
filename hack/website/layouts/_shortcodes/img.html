@@ -1,0 +1,4 @@
+{{- $src := .Get "src" -}}
+{{- if not (urls.Parse $src).IsAbs }}{{ $src = strings.TrimPrefix "/" $src | relURL }}{{ end -}}
+<img src="{{ $src }}" alt="{{ .Get "alt" }}" loading="lazy">
+{{- /* chomp */ -}}

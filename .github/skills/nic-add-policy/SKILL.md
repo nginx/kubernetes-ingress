@@ -128,6 +128,7 @@ Directory: `tests/suite/`
 - A policy that reaches a template but has no snapshot fixture ships with zero rendered-output coverage
 - `make update-crds` also refreshes `deploy/crds*.yaml` and `docs/crd/`; `charts/nginx-ingress/crds` is a symlink to `config/crd/bases/`
 - If the policy adds telemetry counters, run `make telemetry-schema` -- CI fails on any diff in `internal/telemetry`
+- Never document the policy in `website/`: it is a read-only copy of docs.f5.com. Describe it in the pull request description for the docs team, including whether it needs NGINX Plus (`nic-website`)
 - `policiesCfg` duplicate check must warn and return, not error (exception: `addCORSConfig` has no duplicate check -- it overwrites, since CORS is additive via headers)
 
 ---

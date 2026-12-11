@@ -9,6 +9,7 @@
 .github/config/config-prep-*
 .github/data/matrix-regression.json
 .github/data/registries.json
+.github/instructions/*
 .github/ISSUE_TEMPLATE/*
 .github/scripts/create-release-tarballs.sh
 .github/scripts/docker-updater.sh
@@ -64,3 +65,5 @@
 .github/workflows/update-release-draft.yml
 .github/workflows/updates-notification.yml
 .github/workflows/version-bump.yml
+.github/workflows/website-publish.yml
+.github/workflows/website-sync.yml

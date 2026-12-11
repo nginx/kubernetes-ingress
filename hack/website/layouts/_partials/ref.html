@@ -1,0 +1,14 @@
+{{- /* Resolves a Hugo ref target: a page in the mirror, or the same path on docs.f5.com. */ -}}
+{{- $parts := split .target "#" -}}
+{{- $path := index $parts 0 -}}
+{{- $anchor := "" -}}
+{{- if gt (len $parts) 1 }}{{ $anchor = printf "#%s" (index $parts 1) }}{{ end -}}
+{{- if eq $path "" -}}
+{{- $anchor -}}
+{{- else -}}
+{{- with .page.GetPage $path -}}
+{{- printf "%s%s" .RelPermalink $anchor -}}
+{{- else -}}
+{{- printf "%s%s" (partial "docs-url.html" $path) $anchor -}}
+{{- end -}}
+{{- end -}}

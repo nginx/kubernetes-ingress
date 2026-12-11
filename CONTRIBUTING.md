@@ -44,6 +44,9 @@ Read the [documentation](https://docs.nginx.com/nginx-ingress-controller) and
   - CI files are found at `.github/workflows/`
   - Deployment yaml files, and Helm files are found at `deployments/`
   - We use [Go modules](https://github.com/golang/go/wiki/Modules) for managing dependencies.
+  - `website/` is a read-only copy of the [documentation](https://docs.f5.com/nginx-ingress-controller/), which the
+    docs team owns. Only maintainers and the docs sync bot update it; other pull requests that change it fail CI. If your
+    change needs a docs update, say so in the pull request.
 
 ## Contributing
 

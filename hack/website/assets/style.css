@@ -1,0 +1,242 @@
+/* Minimal stylesheet for the docs mirror, modelled on the look of nginx.org. No JavaScript, no web fonts. */
+
+body {
+    background: #fff;
+    color: #000;
+    font-family: sans-serif;
+    line-height: 1.4em;
+    margin: 0;
+    padding: 0;
+}
+
+#main {
+    margin: 0 auto;
+    min-width: 32em;
+    max-width: 66em;
+}
+
+#menu {
+    float: right;
+    width: 13em;
+    border-left: 2px solid #ddd;
+    padding-bottom: 1em;
+}
+
+#menu h1 {
+    font-size: 1.4em;
+    line-height: 1.15em;
+    margin: .8em 0 0 0;
+    padding: 0 20px;
+}
+
+#menu h1 a {
+    color: #009639;
+    text-decoration: none;
+}
+
+#menu ul {
+    margin: 0;
+    padding: 15px 20px 0 20px;
+}
+
+#menu ul ul {
+    padding: 0 0 0 .9em;
+}
+
+#menu li {
+    list-style-type: none;
+    padding: 0;
+    margin: 0;
+}
+
+#content {
+    margin-right: 13.5em;
+    padding: 0 2.5em 1em 1.5em;
+}
+
+h2 {
+    font-size: 2rem;
+    line-height: 2.25rem;
+    margin: 1rem 0 .5rem 0;
+    overflow-wrap: break-word;
+}
+
+#content h2 ~ h2 {
+    font-size: 1.6rem;
+    margin-top: 2rem;
+}
+
+h3 {
+    font-size: 1.3rem;
+    margin: 1.5rem 0 .5rem 0;
+}
+
+h4 {
+    font-size: 1.1rem;
+    margin: 1.5rem 0 .5rem 0;
+}
+
+p {
+    margin: .7em 0 0 0;
+}
+
+ul, ol {
+    margin: .5em 0 1em 1em;
+    padding: 0 .5em;
+}
+
+li {
+    padding: .3em 0 0 1px;
+}
+
+.compact li {
+    padding-top: 0;
+}
+
+.desc {
+    color: #555;
+    font-size: .9em;
+}
+
+code {
+    background: #eee;
+    padding: 1px 4px;
+    font-size: 95%;
+}
+
+pre {
+    background: #f8f8f8;
+    border: 1px solid #ddd;
+    margin: 1em 0;
+    padding: .6em 1em;
+    overflow-x: auto;
+    line-height: 1.15rem;
+}
+
+pre code {
+    background: none;
+    padding: 0;
+}
+
+blockquote {
+    margin: 1em 0;
+    padding: 0 0 0 1em;
+    border-left: 2px solid #ddd;
+}
+
+/* Call-outs, like the notes on nginx.org. */
+.callout {
+    margin: 1em 0;
+    padding: .5rem .7rem;
+    border: 1px dotted #999;
+    line-height: 1.3em;
+}
+
+.callout.warning,
+.callout.caution {
+    border-color: #c00;
+}
+
+.callout-title {
+    font-weight: bold;
+    margin: 0 0 .3em 0;
+}
+
+.callout > p:last-child {
+    margin-bottom: 0;
+}
+
+/* Tabs are shown one after the other. */
+.tab {
+    margin: 1em 0;
+    padding-left: .8em;
+    border-left: 2px solid #ddd;
+}
+
+.tab-name {
+    font-weight: bold;
+    margin: 0;
+}
+
+.cards li {
+    padding-top: .4em;
+}
+
+/* ghcode highlights lines without coloring the code. */
+.chroma .hl {
+    background: #ffffcc;
+    display: block;
+}
+
+table {
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    margin: 1em 0;
+}
+
+th, td {
+    border: 1px solid #ddd;
+    padding: .3em .5em;
+    text-align: left;
+    vertical-align: top;
+}
+
+th {
+    background: #f2f2f2;
+}
+
+/* Keep the key names in the first column of reference tables on one line. */
+td:first-child em,
+td:first-child code {
+    white-space: nowrap;
+}
+
+.enterprise {
+    color: #a34700;
+    font-size: .9em;
+    white-space: nowrap;
+}
+
+.toc ul {
+    margin: .3em 0 .3em .5em;
+}
+
+.toc li {
+    padding: 0;
+}
+
+details {
+    margin: 1em 0;
+}
+
+summary {
+    cursor: pointer;
+}
+
+img {
+    max-width: 100%;
+}
+
+@media screen and (max-width: 750px) {
+    #main {
+        min-width: 0;
+        padding: 0 1em;
+    }
+
+    #menu {
+        float: none;
+        width: auto;
+        border-left: none;
+        border-bottom: 2px solid #ddd;
+    }
+
+    #menu > div > ul {
+        columns: 2;
+    }
+
+    #content {
+        margin-right: 0;
+        padding: 0;
+    }
+}

@@ -1,0 +1,63 @@
+# Hugo site that renders the read-only docs mirror in website/ in the style of nginx.org.
+# website/ holds the upstream Hugo source untouched, so page paths match docs.f5.com:
+# website/content/nic/install/helm/plus.md is <baseURL>/nginx-ingress-controller/install/helm/plus/.
+# Build it with "make website-build" or preview it with "make website-serve".
+baseURL = "https://nginx.github.io/kubernetes-ingress/"
+locale = "en-us"
+disableKinds = ["taxonomy", "term", "rss", "sitemap"]
+disableHugoGeneratorInject = true
+
+[module]
+  # Local layouts come first, so they win over files copied from upstream.
+  [[module.mounts]]
+    source = "layouts"
+    target = "layouts"
+  [[module.mounts]]
+    source = "../../website/layouts/shortcodes"
+    target = "layouts/_shortcodes"
+  [[module.mounts]]
+    source = "../../website/content"
+    target = "content"
+  [[module.mounts]]
+    source = "assets"
+    target = "assets"
+  [[module.mounts]]
+    source = "static"
+    target = "static"
+  [[module.mounts]]
+    source = "../../website/static"
+    target = "static"
+  # ghcode reads files from the main branch of this repository locally instead of downloading them.
+  [[module.mounts]]
+    source = "../../examples"
+    target = "assets/kubernetes-ingress/examples"
+
+# The same permalinks as docs.f5.com (config/base.yml upstream).
+[permalinks.page]
+  nic = "/nginx-ingress-controller/:sections[1:]/:contentbasename/"
+[permalinks.section]
+  nic = "/nginx-ingress-controller/:sections[1:]/"
+
+[markup]
+  [markup.goldmark.renderer]
+    unsafe = true
+  [markup.highlight]
+    # nginx.org shows code without syntax colors. ghcode still marks highlighted lines.
+    codeFences = false
+  [markup.tableOfContents]
+    startLevel = 2
+    endLevel = 3
+
+[params]
+  docsBaseURL = "https://docs.f5.com"
+  repository = "https://github.com/nginx/kubernetes-ingress"
+  enterpriseLabel = "[available in Enterprise only]"
+  # Permalink prefix of the other content sections on docs.f5.com, for links that leave the mirror.
+  # Sections that are not listed keep their name, for example /nginx/ or /glossary/.
+  [params.sections]
+    agent = "/nginx-agent"
+    amplify = "/nginx-amplify"
+    nap-dos = "/nginx-app-protect-dos"
+    ngf = "/nginx-gateway-fabric"
+    nic = "/nginx-ingress-controller"
+    nim = "/nginx-instance-manager"

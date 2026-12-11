@@ -38,7 +38,7 @@ Before writing any comment, you must confirm the claim against actual code or co
 | "This will break at runtime" | Grep for at least one caller. Read the surrounding function. A missing nil check may already be guarded upstream. |
 | "This NGINX directive does/does not do X" | Look it up on <https://nginx.org/en/docs/> (or the NGINX Plus docs for Plus-only directives) **before** commenting. Quote the directive's context, default, and version. |
 | "This directive is allowed in this context" | Check the directive's `Context:` line in the nginx docs. `http`, `server`, `location`, `stream`, `upstream` are not interchangeable, and a wrong-context directive fails `nginx -t` at reload, not at build time. |
-| "This is not how NIC exposes this feature" | Check <https://docs.nginx.com/nginx-ingress-controller/> and the existing annotation / CRD field for the same capability before claiming a new API is redundant or misnamed. |
+| "This is not how NIC exposes this feature" | Check <https://docs.f5.com/nginx-ingress-controller/> (read-only copy in `website/content/nic/`) and the existing annotation / CRD field for the same capability before claiming a new API is redundant or misnamed. |
 
 If verification is impractical (e.g. it requires running the CI), drop the finding. Do not file it with a hedge.
 
@@ -53,7 +53,7 @@ NIC generates NGINX configuration. A review that reasons about NGINX semantics f
 | Is this module available in the OSS build we ship? | <https://nginx.org/en/docs/> module page + `build/Dockerfile` package list |
 | Is this directive / module Plus-only? | <https://docs.nginx.com/nginx/admin-guide/> and the `nginx-plus` template variant |
 | Exact upstream behaviour or edge case not covered by the docs | <https://github.com/nginx/nginx> source, or `njs` docs at <https://nginx.org/en/docs/njs/> |
-| How does NIC already expose this? | <https://docs.nginx.com/nginx-ingress-controller/> plus `internal/configs/annotations.go` and `pkg/apis/configuration/v1/types.go` |
+| How does NIC already expose this? | <https://docs.f5.com/nginx-ingress-controller/> or its read-only copy in `website/content/nic/`, plus `internal/configs/annotations.go` and `pkg/apis/configuration/v1/types.go` |
 | NGINX App Protect WAF / DoS behaviour | <https://docs.nginx.com/nginx-app-protect-waf/> and <https://docs.nginx.com/nginx-app-protect-dos/> |
 
 Rules for using these sources:
@@ -145,6 +145,9 @@ These recur in NIC. The verdict is settled -- do not re-litigate it per PR.
 | GitHub Action pinned to a tag or branch instead of a SHA | Blocking -- supply chain |
 | New workflow job missing its `github.repository` gate | Blocking -- `validate-workflow-gating.sh` fails and the job would run on forks |
 | `docker build` step added to a publish-stage workflow | Blocking -- violates the internal/public repo split |
+| Any change under `website/` outside a docs sync PR (only `website/` changed, opened by `nic-create-pr[bot]` from `docs/website-sync` or by a maintainer) | Blocking -- read-only copy of docs.f5.com; the `Docs website` CI job rejects it. Ask for a revert and leave the docs to the docs team |
+| Copied docs in a docs sync PR | **Not a finding** -- review only `hack/website/`; wrong copies or labels are fixed there |
+| Enterprise label rule in `hack/website/mirror.yaml` with no docs wording behind it | Blocking -- labels follow docs.f5.com, never the controller code |
 | User-controlled string reaching NGINX config with no `containsDangerousChars()`/`ValidateEscapedString()` guard | Blocking -- injection |
 | Security or validation path changed with no negative test | Blocking |
 | Error not wrapped with `%w` | Non-blocking -- **unless** a caller uses `errors.Is`/`errors.As` on it, then Blocking |
@@ -202,6 +205,7 @@ Use this table to pick which domain skills to load; the referenced skill owns th
 | Docker (`build/Dockerfile`, `build/scripts/**`) | Layers, credential handling, base images | `nic-docker-images` |
 | CI (`.github/workflows/**`) | Repo gate (internal vs public), pinned SHAs, matrix JSON, secret sourcing | `nic-ci-pipelines` |
 | Integration tests (`tests/suite/**`) | Fixtures, markers, wait patterns | `nic-testing` |
+| Docs mirror (`website/**`) and its tooling (`hack/website/**`) | `website/` is read-only (sync output from the bot or maintainers only); tooling: Go tests, Hugo build, label rules backed by docs wording | `nic-website` |
 | Docs / skills / prompts (`docs/**`, `*.md`, `.github/skills/**`, `.github/prompts/**`) | Markdown lint, link resolution, no drift | -- |
 
 ---
@@ -254,6 +258,8 @@ Walk these in order. Each dimension names the concerns to keep in mind; **load t
 - Table separator rows are `| --- | --- |` (MD060).
 - Skill front matter needs `name:` and `description:`, and the description must state **when** to invoke the skill.
 - Links in reviewed docs must resolve to real workspace paths.
+- User docs are owned by the docs team at docs.f5.com. Never ask for a `website/` edit; a behaviour change should say in the PR description what the docs need.
+- Never link commits or pull requests of the internal docs repository behind docs.f5.com.
 
 ---
 
@@ -264,6 +270,7 @@ Walk these in order. Each dimension names the concerns to keep in mind; **load t
 - Style preferences already enforced by `golangci-lint`.
 - Auto-generated files (`zz_generated.deepcopy.go`, `pkg/client/**`, `config/crd/bases/**`, chart CRDs, `internal/telemetry/*_generated.go`, snapshot files). If they look wrong, comment on the source that generated them.
 - Test fixture YAMLs that only add data.
+- The copied docs in a docs sync PR (`website/**`). They mirror docs.f5.com; comment on `hack/website/` if a copy or label is wrong.
 - Individual snapshot diff lines -- comment on the template change that produced them. (A *missing* snapshot diff is still a finding; see the completeness gate.)
 - Personal preference nits ("I would name this X"). Suggest only if it hurts correctness or clarity.
 

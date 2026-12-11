@@ -1,0 +1,7 @@
+{{- /* Renders a file from content/includes in place. */ -}}
+{{- $name := .Get 0 | strings.TrimPrefix "/" | strings.TrimSuffix ".md" -}}
+{{- with site.GetPage (printf "/includes/%s" $name) -}}
+{{ .Content }}
+{{- else -}}
+{{- errorf "%s: include %q not found" $.Page.File.Path $name -}}
+{{- end -}}

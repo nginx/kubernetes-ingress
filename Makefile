@@ -92,6 +92,12 @@ GOLANGCI_LINT_VERSION         ?= v2.15.0 ## The version of golangci-lint to use
 GOIMPORTS_VERSION             ?= v0.53.0 ## The version of goimports to use
 # renovate: datasource=go depName=mvdan.cc/gofumpt
 GOFUMPT_VERSION               ?= v0.12.0 ## The version of gofumpt to use
+# renovate: datasource=github-releases depName=gohugoio/hugo
+HUGO_VERSION                  ?= v0.172.0 ## The version of Hugo that builds the docs website
+HUGO                          ?= docker run --rm -u $$(id -u):$$(id -g) $(HUGO_DOCKER_ARGS) -v $(CURDIR):/project -w /project ghcr.io/gohugoio/hugo:$(strip $(HUGO_VERSION)) ## The Hugo command for the docs website. Set HUGO=hugo to use a local install
+WEBSITE_PORT                  ?= 1313 ## The port that website-serve previews the docs website on
+DOCS_REPOSITORY               ?= ## The owner/name of the docs repository behind docs.f5.com, which website-sync clones with gh
+WEBSITE_UPSTREAM              ?= ## A checkout of the docs repository for website-sync to use instead of cloning DOCS_REPOSITORY
 
 # Additional flags added here can be accessed in main.go.
 # e.g. `main.version` maps to `var version` in main.go
@@ -194,6 +200,29 @@ update-helm-schema: ## Regenerate the bundled Kubernetes definitions in the Helm
 telemetry-schema: ## Generate the telemetry Schema
 	go generate internal/telemetry/exporter.go
 	gofumpt -w internal/telemetry/*_generated.go
+
+.PHONY: website-sync
+website-sync: ## Regenerate the read-only docs mirror in website/ from the docs published at docs.f5.com. Only the docs sync bot and maintainers commit the result
+	DOCS_REPOSITORY="$(strip $(DOCS_REPOSITORY))" ./hack/website/sync.sh $(strip $(WEBSITE_UPSTREAM))
+
+.PHONY: website-verify
+website-verify: ## Check that nobody changed the read-only docs mirror in website/ by hand
+	go run ./hack/website/mirror -verify
+
+.PHONY: website-build
+website-build: ## Build the docs website into hack/website/public
+	$(HUGO) build --source hack/website --cleanDestinationDir --panicOnWarning $(HUGO_ARGS)
+
+# An interrupted website-serve can leave its container running and holding the port, so a new preview replaces it.
+.PHONY: website-serve
+website-serve: WEBSITE_SERVE_NAME = nic-website-serve-$(strip $(WEBSITE_PORT))
+website-serve: HUGO_DOCKER_ARGS = --name $(WEBSITE_SERVE_NAME) -p $(strip $(WEBSITE_PORT)):$(strip $(WEBSITE_PORT))
+website-serve: ## Preview the docs website on http://localhost:1313/kubernetes-ingress/ (WEBSITE_PORT changes the port)
+	@if docker container inspect $(WEBSITE_SERVE_NAME) >/dev/null 2>&1; then \
+		echo "Stopping the docs website preview that is still running on port $(strip $(WEBSITE_PORT))"; \
+		docker rm -f $(WEBSITE_SERVE_NAME) >/dev/null; \
+	fi
+	$(HUGO) server --source hack/website --bind 0.0.0.0 --port $(strip $(WEBSITE_PORT)) $(HUGO_ARGS)
 
 .PHONY: build-local
 build-local: $(BINARY_NAME)-$(ARCH) ## Build Ingress Controller binary (local, incremental)

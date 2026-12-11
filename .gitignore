@@ -443,3 +443,7 @@ internal/k8s/secrets/embeds-empty-ca.key
 
 
 # END CERTGEN SECTION. YOU MAY EDIT BELOW
+
+# website/ is a byte-for-byte copy of the docs published at docs.f5.com. Commit every file that make website-sync
+# writes, even when a rule above matches it, such as nginx-ingress-* for the binaries.
+!/website/**

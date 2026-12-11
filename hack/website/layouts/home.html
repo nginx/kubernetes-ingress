@@ -1,0 +1,17 @@
+{{- /* The mirror has a single product, so the site root sends visitors to it. */ -}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+{{- with site.GetPage "/nic" }}
+<title>{{ .Title }}</title>
+<meta http-equiv="refresh" content="0; url={{ .RelPermalink }}">
+<link rel="canonical" href="{{ partial "canonical.html" . }}">
+{{- end }}
+</head>
+<body>
+{{- with site.GetPage "/nic" }}
+<p><a href="{{ .RelPermalink }}">{{ .Title }}</a></p>
+{{- end }}
+</body>
+</html>

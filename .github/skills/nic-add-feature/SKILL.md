@@ -100,3 +100,9 @@ Annotations apply ONLY to Ingress objects, never to VirtualServer or VirtualServ
 - **Always** update `values.schema.json` alongside `values.yaml`
 - Helm tests use terratest + go-snaps: `charts/tests/helmunit_test.go`, gated behind the `helmunit` build tag
 - A chart change with no `charts/tests/__snapshots__` diff means no testdata file renders the new value
+
+---
+
+## Documenting the Feature
+
+User docs live at docs.f5.com and the docs team owns them. `website/` is a read-only copy: never edit it to document a new annotation, field or Helm value. Describe the user-facing change in the pull request description instead, including whether it needs NGINX Plus. See `nic-website`.

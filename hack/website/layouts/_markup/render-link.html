@@ -1,0 +1,10 @@
+{{- /* Links to docs.f5.com (or the old docs.nginx.com) point at the mirrored page when there is one. */ -}}
+{{- $dest := .Destination -}}
+{{- $docs := findRESubmatch `^https?://docs\.(?:nginx|f5)\.com(/nginx-ingress-controller(?:[/#].*)?)$` $dest 1 -}}
+{{- if $docs -}}
+  {{- $dest = partial "site-url.html" (index (index $docs 0) 1) -}}
+{{- else if and (strings.HasPrefix $dest "/") (not (strings.HasPrefix $dest "//")) -}}
+  {{- $dest = partial "site-url.html" $dest -}}
+{{- end -}}
+<a href="{{ $dest | safeURL }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text }}</a>
+{{- /* chomp */ -}}

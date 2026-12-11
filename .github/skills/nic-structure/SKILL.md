@@ -55,6 +55,8 @@ tests/data/                     Test YAML manifests by feature
 config/crd/bases/               Generated CRD YAML (from controller-gen)
 deploy/                         Pre-built CRD YAML bundles (crds.yaml, crds-nap-*.yaml)
 hack/                           update-codegen.sh, verify-codegen.sh
+hack/website/                   Mirror tool, sync script and Hugo site for website/ (see nic-website)
+website/                        READ-ONLY copy of the NIC docs published at docs.f5.com. Never edit
 ```
 
 ---

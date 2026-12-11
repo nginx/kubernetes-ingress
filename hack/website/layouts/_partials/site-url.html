@@ -1,0 +1,11 @@
+{{- /* Maps a docs.f5.com path, such as /nginx-ingress-controller/install/helm#oci, to the mirrored page, or to docs.f5.com when the page is not mirrored. */ -}}
+{{- $u := urls.Parse . -}}
+{{- $path := printf "/%s/" (strings.Trim $u.Path "/") | lower -}}
+{{- $fragment := "" -}}
+{{- with $u.Fragment }}{{ $fragment = printf "#%s" . }}{{ end -}}
+{{- $urls := partialCached "page-urls.html" "page-urls" -}}
+{{- with index $urls $path -}}
+{{- printf "%s%s" . $fragment -}}
+{{- else -}}
+{{- printf "%s%s%s" site.Params.docsBaseURL $u.Path $fragment -}}
+{{- end -}}

@@ -1,0 +1,10 @@
+{{- /* Title, the Enterprise label of a page that is Enterprise only, the table of contents, then the body. */ -}}
+{{- $content := partial "content.html" . | strings.TrimSpace -}}
+{{- $lead := printf "<p><strong class=\"enterprise\">%s</strong></p>" site.Params.enterpriseLabel -}}
+{{- $hasLead := strings.HasPrefix $content $lead -}}
+<h2>{{ .Title }}</h2>
+{{ if $hasLead }}{{ $lead | safeHTML }}{{ end }}
+{{- if and .Params.toc (strings.Contains .TableOfContents "<li>") }}
+<div class="toc">{{ .TableOfContents }}</div>
+{{- end }}
+{{ if $hasLead }}{{ strings.TrimPrefix $lead $content | safeHTML }}{{ else }}{{ $content | safeHTML }}{{ end }}

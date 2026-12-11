@@ -71,6 +71,7 @@ ci.yml (main CI orchestrator)                          [both repos]
   -> checks (format, lint, codegen, CRDs, chart version)
   -> verify-codegen (go mod tidy, make update-crds, make update-codegen, make telemetry-schema -- all must produce no diff)
   -> unit-tests, staticcheck, govulncheck
+  -> website (read-only check for website/, manifest verify, mirror tool tests, Hugo build)
   -> build-artifacts.yml (reusable)   <- CI/test images only, pushed to GCR dev registry
        -> build-oss.yml (per-variant, matrix)
        -> build-plus.yml (per-variant, matrix)  <- also used for NAP variants
@@ -200,6 +201,13 @@ Because the stages are decoupled and live in separate repos, a transient failure
 | `pull-nap-images.yml` | Manual dispatch | Pulls/syncs NAP images from internal registry |
 | `stale.yml` | Daily cron (01:30 UTC) | Closes stale issues and PRs |
 
+### Docs Website
+
+| Workflow | Trigger | Purpose |
+| --- | --- | --- |
+| `website-sync.yml` | Weekday cron (05:30 UTC), manual | **Public repo only.** Copies the NIC docs published at docs.f5.com into the read-only `website/` (needs `vars.DOCS_REPOSITORY` and the `nginx-bot-docs-read-app` vault app) and opens or updates the `docs/website-sync` PR as `nic-create-pr[bot]` |
+| `website-publish.yml` | Push to `main` touching `website/**` or `hack/website/**`, manual | **Public repo only, off until `vars.WEBSITE_PUBLISH == 'true'`.** Builds the site with Hugo and deploys it to GitHub Pages |
+
 ---
 
 ## CI Patterns
@@ -220,14 +228,14 @@ The `matrix-images-*.json` rows use `build_os` / `image` / `tag_suffix` and are 
 
 ### Caching Strategy
 
-- **Go binaries**: cached by `go_code_md5` hash (computed in `.github/scripts/variables.sh` over all `*.go`, `go.mod`, `go.sum`, `*.tmpl`, `version.txt`)
+- **Go binaries**: cached by `go_code_md5` hash (computed in `.github/scripts/variables.sh` over all `*.go`, `go.mod`, `go.sum`, `*.tmpl`, `version.txt`, except `hack/website/**`, which is not part of the binary)
 - **Docker images**: cached by `docker_md5` hash (computed over `build/`, `.github/data/version.txt`, `internal/configs/njs`, `internal/configs/oidc`)
 - **Build tags**: `build_tag` (`t-<md5>`) and `stable_tag` (`s-<md5>`) determine image freshness
 - Stable images in GCR Dev Registry are checked before rebuilding to prevent redundant Docker builds
 
 ### Change Detection & Optimization
 
-- `non_code_only` detection in `variables.sh` identifies PRs touching only docs (`*.md`, `docs/**`, `examples/**`) or repo tooling (`.pre-commit-config.yaml`, `renovate.json`, `.github/ISSUE_TEMPLATE/**`) and skips expensive image builds and integration tests.
+- `non_code_only` detection in `variables.sh` identifies PRs touching only docs (`*.md`, `docs/**`, `examples/**`, `website/**`, `hack/website/**`) or repo tooling (`.pre-commit-config.yaml`, `renovate.json`, `.github/ISSUE_TEMPLATE/**`) and skips expensive image builds and integration tests.
 
 ### Fork Awareness
 
@@ -265,6 +273,8 @@ Gaps to be aware of: `make update-crds` also rewrites `deploy/crds*.yaml` and `d
 
 ## Gotchas
 
+- `website/` is a read-only copy of docs.f5.com. The `Docs website` job in `ci.yml` fails any PR that changes it unless `nic-create-pr[bot]` opened it from the `docs/website-sync` branch (`embargo/work-sync-` in the internal repo) or its author has write access. The job looks the author up with the collaborator permission API, which returns `none` for app bots and for failed lookups. Never widen that allow-list further in `hack/website/check-read-only.sh`
+- The public repo's `Restrict branch names` ruleset rejects any branch that doesn't start with a known prefix such as `docs/`, `fix/`, `chore/`, `deps/`, `tests/`, `feat/`, `poc/` or `release-`. A workflow that pushes a branch must use one, which is why the docs sync bot pushes `docs/website-sync`
 - **Release images are never built in the public repo.** `release-prep*.yml` is gated to `nginx/kubernetes-ingress-internal`; the public repo only copies manifests with skopeo. Never add a `docker build` step to a publish-stage workflow
 - **Never** add secrets as GitHub repository secrets -- use Azure Key Vault OIDC flow via `get-from-vault` action
 - **Always** pin GitHub Actions to immutable SHA hashes with version comments, not mutable tags

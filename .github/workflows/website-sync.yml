@@ -1,0 +1,121 @@
+name: Sync docs website
+run-name: Sync website/ from docs.f5.com by @${{ github.actor }}
+
+# Copies the NGINX Ingress Controller docs published at docs.f5.com into the read-only mirror in
+# website/, and opens (or updates) a pull request from docs/website-sync when they changed.
+# Needs the DOCS_REPOSITORY repository variable (owner/name of the docs repository) and the
+# nginx-bot-docs-read-app GitHub App in the common vault. See hack/website/README.md.
+# The pull request and the logs never name commits or pull requests of the docs repository.
+
+on:
+  schedule:
+    - cron: "30 5 * * 1-5" # 05:30 UTC on weekdays
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Sync docs website
+    if: github.repository == 'nginx/kubernetes-ingress'
+    runs-on: ${{ vars.RUNNER || 'ubuntu-26.04' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BRANCH: docs/website-sync
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Golang Environment
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check the docs repository variable
+        id: docs
+        env:
+          DOCS_REPOSITORY: ${{ vars.DOCS_REPOSITORY }}
+        run: |
+          if [[ ! "$DOCS_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Set the DOCS_REPOSITORY repository variable to the owner/name of the docs repository behind docs.f5.com"
+            exit 1
+          fi
+          echo "owner=${DOCS_REPOSITORY%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${DOCS_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate docs read token
+        id: docs_token
+        uses: ./.github/actions/github-app-token
+        with:
+          azure-client-id: ${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
+          app: nginx-bot-docs-read-app
+          owner: ${{ steps.docs.outputs.owner }}
+          repositories: ${{ steps.docs.outputs.name }}
+
+      - name: Sync website/
+        env:
+          GH_TOKEN: ${{ steps.docs_token.outputs.token }}
+          DOCS_REPOSITORY: ${{ vars.DOCS_REPOSITORY }}
+        run: make website-sync
+
+      - name: Check for changes
+        id: changes
+        run: |
+          if [ -z "$(git status --porcelain -- website)" ]; then
+            echo "website/ is up to date with docs.f5.com" >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # An app token, not GITHUB_TOKEN: pull requests opened with GITHUB_TOKEN do not trigger CI.
+      # The CI check that keeps website/ read-only allows this app on $BRANCH only.
+      - name: Generate GitHub App token
+        id: app_token
+        if: steps.changes.outputs.changed == 'true'
+        uses: ./.github/actions/github-app-token
+        with:
+          azure-client-id: ${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
+          app: nginx-bot-nic-create-pr-app
+
+      - name: Open or update the sync pull request
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config user.name "nic-create-pr[bot]"
+          git config user.email "nic-create-pr[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+
+          git checkout -B "$BRANCH"
+          git add website
+          git commit --quiet -m "Sync website/ from docs.f5.com"
+          git push --quiet --force origin "$BRANCH"
+
+          existing=$(gh pr list --head "$BRANCH" --base main --state open --json url --jq '.[0].url // empty')
+          if [ -n "$existing" ]; then
+            echo "Updated ${existing}" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          body=$(cat <<EOF
+          Copies the NGINX Ingress Controller docs published at https://docs.f5.com/nginx-ingress-controller/ into the read-only mirror in \`website/\`. The only change to the copied files is the \`**[available in Enterprise only]**\` label.
+
+          Opened by the [docs website sync run](${RUN_URL}). Do not push to this branch: run the workflow again instead.
+          EOF
+          )
+          url=$(gh pr create --base main --head "$BRANCH" --title "Sync website/ from docs.f5.com" --body "$body")
+          echo "Opened ${url}" >> "$GITHUB_STEP_SUMMARY"

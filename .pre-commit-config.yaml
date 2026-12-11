@@ -1,6 +1,7 @@
 # See https://pre-commit.com for more information
 # See https://pre-commit.com/hooks.html for more hooks
-exclude: (^_vendor/|.*pb2.*)
+# website/ is a read-only copy of the docs published at docs.f5.com: no hook may rewrite it.
+exclude: (^_vendor/|.*pb2.*|^website/)
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -89,6 +90,23 @@ repos:
         entry: .github/scripts/nkp-catalog-new-version_test.sh
         language: script
         files: ^\.github/scripts/nkp-catalog-new-version(_test)?\.sh$
+        pass_filenames: false
+        require_serial: true
+
+      - id: website-read-only
+        name: website/ is read-only
+        description: Refuses commits that change website/ other than with the unchanged output of make website-sync.
+        entry: hack/website/check-read-only.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+
+      - id: test-website-read-only
+        name: test website read-only check
+        description: Runs unit tests for the script that keeps website/ read-only.
+        entry: hack/website/check-read-only_test.sh
+        language: script
+        files: ^hack/website/check-read-only(_test)?\.sh$
         pass_filenames: false
         require_serial: true
 

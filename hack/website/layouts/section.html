@@ -1,0 +1,13 @@
+{{ define "main" }}
+{{ partial "body.html" . }}
+{{- /* Section pages without text of their own list their pages, as docs.f5.com does. */}}
+{{- if not (strings.TrimSpace (replace .RawContent (printf "**%s**" site.Params.enterpriseLabel) "")) }}
+<ul class="compact">
+{{- range .Pages.ByWeight }}
+<li><a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
+{{- if partial "is-enterprise.html" . }} <strong class="enterprise">{{ site.Params.enterpriseLabel }}</strong>{{ end }}
+{{- with .Description }}<br><span class="desc">{{ . }}</span>{{ end }}</li>
+{{- end }}
+</ul>
+{{- end }}
+{{ end }}

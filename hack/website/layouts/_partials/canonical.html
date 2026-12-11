@@ -1,0 +1,3 @@
+{{- /* The same page on docs.f5.com, the source of truth. Mirror paths match docs.f5.com paths. */ -}}
+{{- $base := (urls.Parse site.BaseURL).Path -}}
+{{- printf "%s/%s" site.Params.docsBaseURL (strings.TrimPrefix $base .RelPermalink | strings.TrimPrefix "/") -}}
