@@ -368,6 +368,7 @@ func (p *policiesCfg) addJWTAuthConfig(
 			Secret: secretRef.Path,
 			Realm:  jwtAuth.Realm,
 			Token:  jwtAuth.Token,
+			Leeway: jwtAuth.Leeway,
 		}
 		p.addJWTAuthorization(jwtAuth.Authorization, polKey, polNamespace, polName, ownerDetails, jwtClaims, res)
 		return res
@@ -420,6 +421,7 @@ func (p *policiesCfg) addJWTAuthConfig(
 			Token:         jwtAuth.Token,
 			KeyCache:      generateTime(jwtAuth.KeyCache),
 			RefreshOnMiss: jwtAuth.RefreshOnMiss,
+			Leeway:        jwtAuth.Leeway,
 		}
 		p.JWTAuth.JWKSEnabled = true
 		p.addJWTAuthorization(jwtAuth.Authorization, polKey, polNamespace, polName, ownerDetails, jwtClaims, res)

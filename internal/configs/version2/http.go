@@ -562,6 +562,7 @@ type JWTAuth struct {
 	Token            string
 	KeyCache         string
 	RefreshOnMiss    bool
+	Leeway           string
 	JwksURI          JwksURI
 	RequireVariable  string
 	RequireErrorCode int
