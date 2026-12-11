@@ -393,6 +393,38 @@ debian-image-nap-dos-plus-agent: build ## Create Docker image for Ingress Contro
 		--build-arg NAP_WAF_IPI_VERSION=$(NAP_WAF_IPI_VERSION) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
+###### NIC on Ubuntu Chisel ######
+# The image has no base: Canonical's Chisel cuts Ubuntu slices, and NGINX's packages come from apt. It has no shell. Uses the binary from `make build`.
+CHISEL_DOCKER_CMD = docker build --platform linux/$(strip $(ARCH)) $(strip $(DOCKER_BUILD_OPTIONS)) --target chisel -f build/Dockerfile -t $(BUILD_IMAGE) .
+# App Protect DoS has no Ubuntu 26.04 packages, so its image uses 24.04
+CHISEL_UBUNTU_2404 = --build-arg CHISEL_UBUNTU_IMAGE=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 \
+	--build-arg CHISEL_RELEASES_REF=c4cf1e9df3801c8df1e5714f386a599e0e50cb20
+
+.PHONY: chisel-image
+chisel-image: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX)
+	$(CHISEL_DOCKER_CMD) $(OSS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu \
+		--build-arg OSS_PACKAGE_REPO=$(OSS_REPO) \
+		--build-arg NGINX_OSS_VERSION=$(NGINX_OSS_VERSION) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: chisel-image-plus
+chisel-image-plus: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX Plus)
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: chisel-image-nap-v5-plus-agent
+chisel-image-nap-v5-plus-agent: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX Plus, NGINX App Protect WAFv5 and Agent v3)
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu-plus-nap-v5-agent \
+		--build-arg WAF_PACKAGE_REPO=$(WAF_REPO) \
+		--build-arg NAP_WAF_VERSION=$(NAP_WAF_VERSION) \
+		--build-arg NAP_WAF_PLUGIN_VERSION=$(NAP_WAF_PLUGIN_VERSION) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
+.PHONY: chisel-image-dos-plus
+chisel-image-dos-plus: build ## Create Docker image for Ingress Controller (Ubuntu 24.04 Chisel with NGINX Plus, NGINX App Protect DoS and Agent v3)
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) $(CHISEL_UBUNTU_2404) --build-arg CHISEL_OS=chisel-ubuntu-plus-nap-dos \
+		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
+		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+
 .PHONY: ubi-image-plus
 ubi-image-plus: build ## Create Docker image for Ingress Controller (UBI with NGINX Plus)
 	$(DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=ubi-10-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION) --build-arg UBI10_PACKAGES_IMAGE=$(UBI10_PACKAGES_IMAGE)
