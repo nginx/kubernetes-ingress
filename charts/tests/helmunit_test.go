@@ -719,7 +719,7 @@ func TestHelmNICWAFv4LegacyValuesUpgrade(t *testing.T) {
 func renderUpgradeNotesTemplate(t *testing.T, chartDir string, values map[string]any) string {
 	t.Helper()
 
-	chartBytes, err := os.ReadFile(filepath.Join(chartDir, "Chart.yaml"))
+	chartBytes, err := os.ReadFile(filepath.Join(chartDir, "Chart.yaml")) //nolint:gosec // G304: reads a fixed in-repo chart file in a test
 	if err != nil {
 		t.Fatalf("read Chart.yaml: %v", err)
 	}

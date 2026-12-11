@@ -167,7 +167,7 @@ func main() {
 		}
 	}
 
-	dynClient, confClient := createCustomClients(ctx, config, *appProtect && appProtectV5 && *plmStorageURL == "")
+	dynClient, confClient := createCustomClients(ctx, config, appProtectV5)
 
 	var agentVersion string
 	if *agent {
@@ -590,13 +590,13 @@ func checkNamespaceExists(ctx context.Context, kubeClient kubernetes.Interface, 
 	}
 }
 
-func createCustomClients(ctx context.Context, config *rest.Config, filterLegacyAppProtectWarnings bool) (dynamic.Interface, k8s_nginx.Interface) {
+func createCustomClients(ctx context.Context, config *rest.Config, appProtectV5 bool) (dynamic.Interface, k8s_nginx.Interface) {
 	l := nl.LoggerFromContext(ctx)
 	var dynClient dynamic.Interface
 	var err error
 	if *appProtectDos || *appProtect || *ingressLink != "" {
 		dynCfg := config
-		if filterLegacyAppProtectWarnings {
+		if *appProtect && appProtectV5 && *plmStorageURL == "" {
 			dynCfg = dynConfigWithLegacyAppProtectWarningFilter(config)
 		}
 		dynClient, err = dynamic.NewForConfig(dynCfg)
