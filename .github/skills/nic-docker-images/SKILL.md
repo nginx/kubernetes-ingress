@@ -142,6 +142,7 @@ Do not hard-code `IC_VERSION`, `NGINX_*_VERSION`, `AGENT_*_VERSION` or `NAP_WAF_
 | `nap-dos.sh` | Creates DoS directories (`/root/app_protect_dos`, `/shared/cores`) |
 | `ubi-setup.sh` | UBI-specific: installs shadow-utils, creates nginx user/group (101:0) |
 | `ubi-clean.sh` | UBI-specific: removes build-time packages, cleans dnf cache |
+| `harden.sh` | Runs last in `common`: removes unused packages without force, keeps the package manager working for weekly patching, fails the build on missing libraries. See `docs/developer/image-hardening.md` |
 
 `patch-os.sh` is **not** in this repo -- the `nginx-files` stage fetches it from `nginx/k8s-common` (`files/patch-os.sh`). Changes to it must be made in that repository.
 
