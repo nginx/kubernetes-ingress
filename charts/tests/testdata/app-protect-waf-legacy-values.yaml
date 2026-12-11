@@ -1,0 +1,6 @@
+controller:
+  nginxplus: true
+  appprotect:
+    enable: true
+    v5: null
+    plmStorage: null

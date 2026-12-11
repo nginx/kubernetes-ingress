@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -123,35 +124,7 @@ func (lbc *LoadBalancerController) syncPolicy(task task) {
 				}
 			}
 		} else {
-			msg := fmt.Sprintf("Policy %v/%v was added or updated", pol.Namespace, pol.Name)
-			lbc.recorder.Event(pol, api_v1.EventTypeNormal, nl.EventReasonAddedOrUpdated, msg)
-
-			if lbc.reportCustomResourceStatusEnabled() {
-				// If the policy uses bundle sources and the files are not yet on disk,
-				// set Warning instead of Valid. performInitialFetch will update with the
-				// specific error on failure, or the poller's syncCb will trigger a re-sync
-				// that sets Valid after a successful fetch.
-				state := conf_v1.StateValid
-				reason := "AddedOrUpdated"
-				statusMsg := msg
-				if lbc.hasBundleSource(pol) && !lbc.bundleFilesReady(pol) {
-					state = conf_v1.StateWarning
-					reason = "BundlePending"
-					statusMsg = fmt.Sprintf("Policy %v/%v: WAF bundle fetch pending", pol.Namespace, pol.Name)
-				}
-				// Defer policy status updates during startup to avoid serial
-				// API calls that block readiness. See flushPendingStatusesAsync().
-				if !lbc.isNginxReady {
-					lbc.pendingStatusPolicies = append(lbc.pendingStatusPolicies, pendingPolicyStatus{
-						pol: pol, state: state, reason: reason, message: statusMsg,
-					})
-				} else {
-					err = lbc.statusUpdater.UpdatePolicyStatus(pol, state, reason, statusMsg)
-					if err != nil {
-						nl.Errorf(l, "Failed to update policy %s status: %v", key, err)
-					}
-				}
-			}
+			lbc.recordValidPolicyStatus(l, pol, key)
 		}
 	}
 
@@ -296,6 +269,74 @@ func (lbc *LoadBalancerController) syncPolicy(task task) {
 	}
 
 	// Note: updating the status of a policy based on a reload is not needed.
+}
+
+// recordValidPolicyStatus emits the Kubernetes event and updates (or defers)
+// the status of a validated Policy. For Policies using legacy WAF v4 in-pod
+// compilation, it also logs a warning and emits a separate AppProtectV4Deprecated
+// event without degrading Policy.Status.State from Valid.
+func (lbc *LoadBalancerController) recordValidPolicyStatus(l *slog.Logger, pol *conf_v1.Policy, key string) {
+	msg := fmt.Sprintf("Policy %v/%v was added or updated", pol.Namespace, pol.Name)
+	lbc.recorder.Event(pol, api_v1.EventTypeNormal, nl.EventReasonAddedOrUpdated, msg)
+
+	if lbc.hasLegacyWAFInPodCompilation(pol) {
+		warnMsg := fmt.Sprintf(
+			"Policy %s/%s uses deprecated F5 WAF for NGINX v4 (in-pod compilation). Migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM): %s",
+			pol.Namespace, pol.Name, configs.WAFV4MigrationGuideURL,
+		)
+		nl.Warn(l, warnMsg)
+		lbc.recorder.Event(pol, api_v1.EventTypeWarning, nl.EventReasonAppProtectV4Deprecated, warnMsg)
+	}
+
+	if !lbc.reportCustomResourceStatusEnabled() {
+		return
+	}
+
+	state := conf_v1.StateValid
+	reason := "AddedOrUpdated"
+	statusMsg := msg
+
+	// If the policy uses bundle sources and the files are not yet on disk,
+	// set Warning instead of Valid. performInitialFetch will update with the
+	// specific error on failure, or the poller's syncCb will trigger a re-sync
+	// that sets Valid after a successful fetch.
+	if lbc.hasBundleSource(pol) && !lbc.bundleFilesReady(pol) {
+		state = conf_v1.StateWarning
+		reason = "BundlePending"
+		statusMsg = fmt.Sprintf("Policy %v/%v: WAF bundle fetch pending", pol.Namespace, pol.Name)
+	}
+	// Defer policy status updates during startup to avoid serial
+	// API calls that block readiness. See flushPendingStatusesAsync().
+	if !lbc.isNginxReady {
+		lbc.pendingStatusPolicies = append(lbc.pendingStatusPolicies, pendingPolicyStatus{
+			pol: pol, state: state, reason: reason, message: statusMsg,
+		})
+		return
+	}
+	if err := lbc.statusUpdater.UpdatePolicyStatus(pol, state, reason, statusMsg); err != nil {
+		nl.Errorf(l, "Failed to update policy %s status: %v", key, err)
+	}
+}
+
+// hasLegacyWAFInPodCompilation reports whether pol references APPolicy or
+// APLogConf resources without PLM enabled, which uses the deprecated WAF v4
+// in-pod compilation model.
+func (lbc *LoadBalancerController) hasLegacyWAFInPodCompilation(pol *conf_v1.Policy) bool {
+	if lbc.plmEnabled || pol == nil || pol.Spec.WAF == nil {
+		return false
+	}
+	if pol.Spec.WAF.ApPolicy != "" {
+		return true
+	}
+	if pol.Spec.WAF.SecurityLog != nil && pol.Spec.WAF.SecurityLog.ApLogConf != "" {
+		return true
+	}
+	for _, sl := range pol.Spec.WAF.SecurityLogs {
+		if sl != nil && sl.ApLogConf != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // parseAPRef splits a "namespace/name" App Protect reference. The namespace

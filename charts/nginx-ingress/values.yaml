@@ -66,10 +66,12 @@ controller:
   ## Support for App Protect WAF
   appprotect:
     ## Enable the App Protect WAF module in the Ingress Controller.
+    ## Note: Legacy F5 WAF for NGINX v4 (appprotect.v5=false, in-pod compilation) is deprecated and will be removed in a future release.
+    ## Migrate to WAF v5 with Policy Lifecycle Management (PLM): https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/
     enable: false
-    ## Enables App Protect WAF v5.
+    ## Enables App Protect WAF v5. Setting v5 to false (legacy WAF v4) is deprecated.
     v5: false
-    ## Sets log level for App Protect WAF. Allowed values: fatal, error, warn, info, debug, trace
+    ## (Deprecated: WAF v4 only) Sets log level for App Protect WAF. Allowed values: fatal, error, warn, info, debug, trace
     # logLevel: fatal
 
     # Volumes for App Protect WAF v5

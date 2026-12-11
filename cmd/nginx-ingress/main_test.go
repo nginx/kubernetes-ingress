@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nginx/kubernetes-ingress/internal/configs"
 	"github.com/nginx/kubernetes-ingress/internal/k8s/secrets"
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 	nic_glog "github.com/nginx/kubernetes-ingress/internal/logger/glog"
@@ -23,6 +24,7 @@ import (
 	pkgversion "k8s.io/apimachinery/pkg/version"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/tools/record"
 )
 
 func TestLogFormats(t *testing.T) {
@@ -617,6 +619,74 @@ func TestGetControllerTopology(t *testing.T) {
 			}
 			if got := len(clientset.Actions()); got != test.wantActions {
 				t.Errorf("getControllerTopology() made %d API calls, want %d", got, test.wantActions)
+			}
+		})
+	}
+}
+
+func TestWarnIfAppProtectV4(t *testing.T) {
+	t.Parallel()
+
+	pod := &api_v1.Pod{
+		ObjectMeta: meta_v1.ObjectMeta{
+			Name:      "nginx-ingress-pod",
+			Namespace: "nginx-ingress",
+		},
+	}
+
+	tests := []struct {
+		name         string
+		appProtectV5 bool
+		wantWarning  bool
+	}{
+		{
+			name:         "WAF v4 logs warning and records pod event",
+			appProtectV5: false,
+			wantWarning:  true,
+		},
+		{
+			name:         "WAF v5 logs nothing and records no event",
+			appProtectV5: true,
+			wantWarning:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var logBuf bytes.Buffer
+			l := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			ctx := nl.ContextWithLogger(context.Background(), l)
+			recorder := record.NewFakeRecorder(5)
+
+			warnIfAppProtectV4(ctx, tc.appProtectV5, recorder, pod)
+
+			if !tc.wantWarning {
+				if logBuf.Len() != 0 {
+					t.Errorf("expected no log output for WAF v5, got %q", logBuf.String())
+				}
+				if len(recorder.Events) != 0 {
+					t.Errorf("expected no pod events for WAF v5, got %d", len(recorder.Events))
+				}
+				return
+			}
+
+			logOut := logBuf.String()
+			for _, sub := range []string{"F5 WAF for NGINX v4", "deprecated", configs.WAFV4MigrationGuideURL, configs.WAFV4LegacyDocsURL} {
+				if !strings.Contains(logOut, sub) {
+					t.Errorf("log output %q missing %q", logOut, sub)
+				}
+			}
+
+			if len(recorder.Events) != 1 {
+				t.Fatalf("expected 1 pod event, got %d", len(recorder.Events))
+			}
+			ev := <-recorder.Events
+			for _, sub := range []string{"Warning", nl.EventReasonAppProtectV4Deprecated, configs.WAFV4MigrationGuideURL} {
+				if !strings.Contains(ev, sub) {
+					t.Errorf("pod event %q missing %q", ev, sub)
+				}
 			}
 		})
 	}

@@ -133,11 +133,23 @@ var ingressPoliciesRequiringPlusAnnotation = []ingressPolicyAnnotationRequiremen
 }
 
 var ingressWAFAnnotations = []string{
-	"appprotect.f5.com/app-protect-enable",
+	AppProtectEnableAnnotation,
 	AppProtectPolicyAnnotation,
-	"appprotect.f5.com/app-protect-security-log-enable",
+	AppProtectLogEnableAnnotation,
 	AppProtectLogConfAnnotation,
 	AppProtectLogConfDstAnnotation,
+}
+
+// GetAppProtectAnnotations returns the legacy App Protect WAF annotations present
+// on an Ingress in deterministic order.
+func GetAppProtectAnnotations(annotations map[string]string) []string {
+	var present []string
+	for _, annotation := range ingressWAFAnnotations {
+		if _, exists := annotations[annotation]; exists {
+			present = append(present, annotation)
+		}
+	}
+	return present
 }
 
 // filterIngressPolicyRefs removes policy references that are not allowed for the
@@ -231,13 +243,7 @@ func resolveIngressAppProtectResources(ingEx *IngressEx, apResources *AppProtect
 		return apResources, warnings
 	}
 
-	var presentAnnotations []string
-	for _, annotation := range ingressWAFAnnotations {
-		if _, exists := ingEx.Ingress.Annotations[annotation]; exists {
-			presentAnnotations = append(presentAnnotations, annotation)
-		}
-	}
-
+	presentAnnotations := GetAppProtectAnnotations(ingEx.Ingress.Annotations)
 	if len(presentAnnotations) == 0 {
 		return apResources, warnings
 	}

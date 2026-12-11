@@ -6166,6 +6166,56 @@ func TestAddWafConfigPLMResolvesAPRefs(t *testing.T) {
 	}
 }
 
+func TestGeneratePoliciesLegacyWAFv4DoesNotDegradeOwnerStatus(t *testing.T) {
+	t.Parallel()
+
+	apResources := &appProtectPolicyResources{
+		Policies: map[string]string{
+			"default/dataguard-alarm": "/etc/nginx/waf/nac-policies/default-dataguard-alarm",
+		},
+		LogConfs: map[string]string{
+			"default/logconf": "/etc/nginx/waf/nac-logconfs/default-logconf",
+		},
+	}
+
+	owner := &conf_v1.VirtualServer{
+		ObjectMeta: meta_v1.ObjectMeta{Name: "vs-waf-v4", Namespace: "default"},
+	}
+	pol := &conf_v1.Policy{
+		ObjectMeta: meta_v1.ObjectMeta{Name: "waf-v4", Namespace: "default"},
+		Spec: conf_v1.PolicySpec{
+			WAF: &conf_v1.WAF{
+				Enable:   true,
+				ApPolicy: "dataguard-alarm",
+				SecurityLogs: []*conf_v1.SecurityLog{
+					{Enable: true, ApLogConf: "logconf", LogDest: "stderr"},
+				},
+			},
+		},
+	}
+
+	cfg, warnings := generatePolicies(
+		context.Background(),
+		policyOwnerDetails{owner: owner, ownerNamespace: "default", ownerName: "vs-waf-v4", parentNamespace: "default", parentName: "vs-waf-v4", parentType: "vs"},
+		[]conf_v1.PolicyReference{{Name: "waf-v4"}},
+		map[string]*conf_v1.Policy{"default/waf-v4": pol},
+		specContext,
+		"/",
+		policyOptions{apResources: apResources, plmEnabled: false},
+		&fakeBV,
+		nil,
+	)
+	if cfg.ErrorReturn != nil {
+		t.Fatalf("generatePolicies() returned ErrorReturn %+v, want nil", cfg.ErrorReturn)
+	}
+	if cfg.WAF == nil || cfg.WAF.Enable != "on" || cfg.WAF.ApPolicy != "/etc/nginx/waf/nac-policies/default-dataguard-alarm" {
+		t.Fatalf("generatePolicies() WAF config = %+v, want enabled with dataguard-alarm path", cfg.WAF)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("generatePolicies() returned warnings %v, want none (deprecation must not degrade VirtualServer status to Warning)", warnings)
+	}
+}
+
 func TestOIDCNativeDefaultCAAndLocations(t *testing.T) {
 	t.Parallel()
 	ownerDetails := policyOwnerDetails{

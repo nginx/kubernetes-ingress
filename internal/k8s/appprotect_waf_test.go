@@ -1,18 +1,22 @@
 package k8s
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/nginx/kubernetes-ingress/internal/configs"
 	"github.com/nginx/kubernetes-ingress/internal/configs/wafbundle"
 	"github.com/nginx/kubernetes-ingress/internal/k8s/appprotect"
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 	conf_v1 "github.com/nginx/kubernetes-ingress/pkg/apis/configuration/v1"
+	networking "k8s.io/api/networking/v1"
 	meta_v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
@@ -1047,6 +1051,241 @@ func TestBundleStatusChanged(t *testing.T) {
 			t.Parallel()
 			if got := bundleStatusChanged(tc.oldObj, tc.newObj); got != tc.want {
 				t.Errorf("bundleStatusChanged() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWarnLegacyAppProtectResource(t *testing.T) {
+	t.Parallel()
+
+	newObj := func(kind, ns, name string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{
+			Object: map[string]interface{}{
+				"apiVersion": "appprotect.f5.com/v1beta1",
+				"kind":       kind,
+				"metadata": map[string]interface{}{
+					"namespace": ns,
+					"name":      name,
+				},
+			},
+		}
+	}
+
+	tests := []struct {
+		name        string
+		plmEnabled  bool
+		obj         *unstructured.Unstructured
+		wantWarning bool
+	}{
+		{
+			name:        "APPolicy without PLM logs warning and records event",
+			plmEnabled:  false,
+			obj:         newObj("APPolicy", "default", "dataguard-alarm"),
+			wantWarning: true,
+		},
+		{
+			name:        "APLogConf without PLM logs warning and records event",
+			plmEnabled:  false,
+			obj:         newObj("APLogConf", "default", "logconf"),
+			wantWarning: true,
+		},
+		{
+			name:        "APUserSig without PLM logs warning and records event",
+			plmEnabled:  false,
+			obj:         newObj("APUserSig", "default", "uds"),
+			wantWarning: true,
+		},
+		{
+			name:        "APPolicy with PLM emits no warning or event",
+			plmEnabled:  true,
+			obj:         newObj("APPolicy", "default", "dataguard-alarm"),
+			wantWarning: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			recorder := record.NewFakeRecorder(5)
+			lbc := &LoadBalancerController{
+				plmEnabled: tc.plmEnabled,
+				recorder:   recorder,
+			}
+
+			lbc.warnLegacyAppProtectResource(logger, tc.obj)
+
+			if !tc.wantWarning {
+				if logBuf.Len() != 0 {
+					t.Errorf("expected no log output, got %q", logBuf.String())
+				}
+				if len(recorder.Events) != 0 {
+					t.Errorf("expected no events, got %d", len(recorder.Events))
+				}
+				return
+			}
+
+			for _, sub := range []string{tc.obj.GetKind(), "appprotect.f5.com/v1beta1", "deprecated", configs.WAFV4MigrationGuideURL} {
+				if !strings.Contains(logBuf.String(), sub) {
+					t.Errorf("log output %q missing %q", logBuf.String(), sub)
+				}
+			}
+
+			if len(recorder.Events) != 1 {
+				t.Fatalf("expected 1 event, got %d", len(recorder.Events))
+			}
+			ev := <-recorder.Events
+			for _, sub := range []string{"Warning", nl.EventReasonAppProtectV4Deprecated, configs.WAFV4MigrationGuideURL} {
+				if !strings.Contains(ev, sub) {
+					t.Errorf("event %q missing %q", ev, sub)
+				}
+			}
+		})
+	}
+}
+
+func TestWarnLegacyAppProtectIngressAnnotations(t *testing.T) {
+	t.Parallel()
+
+	nginxClass := "nginx"
+	otherClass := "alb"
+
+	tests := []struct {
+		name              string
+		appProtectEnabled bool
+		plmEnabled        bool
+		ingressClassName  *string
+		annotations       map[string]string
+		wantWarningSubs   []string
+	}{
+		{
+			name:              "single legacy annotation with WAF v4 enabled logs warning and emits AppProtectV4Deprecated event",
+			appProtectEnabled: true,
+			plmEnabled:        false,
+			ingressClassName:  &nginxClass,
+			annotations: map[string]string{
+				configs.AppProtectEnableAnnotation: "True",
+			},
+			wantWarningSubs: []string{
+				configs.AppProtectEnableAnnotation,
+				"deprecated App Protect annotation(s)",
+				configs.PoliciesAnnotationPlus,
+				configs.WAFV4MigrationGuideURL,
+			},
+		},
+		{
+			name:              "multiple legacy annotations emit one combined warning in deterministic order",
+			appProtectEnabled: true,
+			plmEnabled:        false,
+			ingressClassName:  &nginxClass,
+			annotations: map[string]string{
+				configs.AppProtectLogConfDstAnnotation: "syslog:server=127.0.0.1:514",
+				configs.AppProtectPolicyAnnotation:     "default/dataguard-alarm",
+				configs.AppProtectEnableAnnotation:     "True",
+				configs.AppProtectLogEnableAnnotation:  "True",
+				configs.AppProtectLogConfAnnotation:    "default/logconf",
+			},
+			wantWarningSubs: []string{
+				strings.Join([]string{
+					configs.AppProtectEnableAnnotation,
+					configs.AppProtectPolicyAnnotation,
+					configs.AppProtectLogEnableAnnotation,
+					configs.AppProtectLogConfAnnotation,
+					configs.AppProtectLogConfDstAnnotation,
+				}, ", "),
+				configs.WAFV4MigrationGuideURL,
+			},
+		},
+		{
+			name:              "PLM enabled does not emit WAF v4 deprecation event here",
+			appProtectEnabled: true,
+			plmEnabled:        true,
+			ingressClassName:  &nginxClass,
+			annotations: map[string]string{
+				configs.AppProtectEnableAnnotation: "True",
+			},
+		},
+		{
+			name:              "App Protect disabled emits no warning",
+			appProtectEnabled: false,
+			plmEnabled:        false,
+			ingressClassName:  &nginxClass,
+			annotations: map[string]string{
+				configs.AppProtectEnableAnnotation: "True",
+			},
+		},
+		{
+			name:              "different ingress class emits no warning",
+			appProtectEnabled: true,
+			plmEnabled:        false,
+			ingressClassName:  &otherClass,
+			annotations: map[string]string{
+				configs.AppProtectEnableAnnotation: "True",
+			},
+		},
+		{
+			name:              "no App Protect annotations emits no warning",
+			appProtectEnabled: true,
+			plmEnabled:        false,
+			ingressClassName:  &nginxClass,
+			annotations:       map[string]string{},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			recorder := record.NewFakeRecorder(5)
+			lbc := &LoadBalancerController{
+				Logger:            logger,
+				recorder:          recorder,
+				appProtectEnabled: tc.appProtectEnabled,
+				plmEnabled:        tc.plmEnabled,
+				ingressClass:      nginxClass,
+			}
+			ing := &networking.Ingress{
+				ObjectMeta: meta_v1.ObjectMeta{
+					Name:        "cafe-ingress",
+					Namespace:   "default",
+					Annotations: tc.annotations,
+				},
+				Spec: networking.IngressSpec{
+					IngressClassName: tc.ingressClassName,
+				},
+			}
+
+			lbc.warnLegacyAppProtectIngressAnnotations(logger, ing)
+
+			if len(tc.wantWarningSubs) == 0 {
+				if logBuf.Len() != 0 {
+					t.Errorf("expected no log output, got %q", logBuf.String())
+				}
+				if len(recorder.Events) != 0 {
+					t.Errorf("expected no events, got %d", len(recorder.Events))
+				}
+				return
+			}
+
+			if len(recorder.Events) != 1 {
+				t.Fatalf("expected 1 event, got %d", len(recorder.Events))
+			}
+			ev := <-recorder.Events
+			if !strings.Contains(ev, "Warning") || !strings.Contains(ev, nl.EventReasonAppProtectV4Deprecated) {
+				t.Errorf("event = %q, want Warning %q", ev, nl.EventReasonAppProtectV4Deprecated)
+			}
+			for _, sub := range tc.wantWarningSubs {
+				if !strings.Contains(logBuf.String(), sub) {
+					t.Errorf("log output %q missing %q", logBuf.String(), sub)
+				}
+				if !strings.Contains(ev, sub) {
+					t.Errorf("event %q missing %q", ev, sub)
+				}
 			}
 		})
 	}

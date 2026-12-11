@@ -160,6 +160,8 @@ func main() {
 			appProtectBundlePath = appProtectv5BundleFolder
 		}
 
+		warnIfAppProtectV4(ctx, appProtectV5, eventRecorder, pod)
+
 		selectAppProtectAPIVersion(ctx, *plmStorageURL != "", eventRecorder, pod)
 
 		if *plmStorageURL != "" {
@@ -708,6 +710,24 @@ func getAppProtectVersionInfo(ctx context.Context) string {
 	version := strings.TrimSpace(string(v))
 	nl.Infof(l, "Using AppProtect Version %s", version)
 	return version
+}
+
+// warnIfAppProtectV4 logs a deprecation warning and emits a Warning event on the
+// controller pod when running with the legacy WAF v4 (in-pod compilation) runtime.
+func warnIfAppProtectV4(ctx context.Context, appProtectV5 bool, recorder record.EventRecorder, pod *api_v1.Pod) {
+	if appProtectV5 {
+		return
+	}
+	l := nl.LoggerFromContext(ctx)
+	msg := fmt.Sprintf(
+		"F5 WAF for NGINX v4 (in-pod compilation) is deprecated and will be removed in a future release. "+
+			"Migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM): %s (legacy documentation: %s)",
+		configs.WAFV4MigrationGuideURL, configs.WAFV4LegacyDocsURL,
+	)
+	nl.Warn(l, msg)
+	if recorder != nil && pod != nil {
+		recorder.Event(pod, api_v1.EventTypeWarning, nl.EventReasonAppProtectV4Deprecated, msg)
+	}
 }
 
 // selectAppProtectAPIVersion configures the appprotect package to watch the
