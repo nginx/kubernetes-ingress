@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nginx/kubernetes-ingress/internal/k8s/appprotect"
@@ -45,10 +46,12 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/watchlist"
 
 	cm_controller "github.com/nginx/kubernetes-ingress/internal/certmanager"
 	"github.com/nginx/kubernetes-ingress/internal/configs"
@@ -59,6 +62,8 @@ import (
 	api_v1 "k8s.io/api/core/v1"
 	discovery_v1 "k8s.io/api/discovery/v1"
 	networking "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	meta_v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	conf_v1 "github.com/nginx/kubernetes-ingress/pkg/apis/configuration/v1"
@@ -69,6 +74,7 @@ import (
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
@@ -94,7 +100,8 @@ const (
 )
 
 var (
-	ingressLinkGVR = schema.GroupVersionResource{
+	// IngressLinkGVR is the group version resource of the F5 CIS IngressLink that NIC watches.
+	IngressLinkGVR = schema.GroupVersionResource{
 		Group:    "cis.f5.com",
 		Version:  "v1",
 		Resource: "ingresslinks",
@@ -213,6 +220,7 @@ type LoadBalancerController struct {
 	globalConfigurationLister     cache.Store
 	ingressLinkLister             cache.Store
 	namespaceLabeledLister        cache.Store
+	watchErrors                   *watchErrorTracker
 	syncQueue                     *taskQueue
 	ctx                           context.Context
 	Logger                        *slog.Logger
@@ -383,6 +391,7 @@ func NewLoadBalancerController(input NewLoadBalancerControllerInput) *LoadBalanc
 		restConfig:                   input.RestConfig,
 		recorder:                     input.Recorder,
 		Logger:                       nl.LoggerFromContext(input.LoggerContext),
+		watchErrors:                  newWatchErrorTracker(nl.LoggerFromContext(input.LoggerContext)),
 		configurator:                 input.NginxConfigurator,
 		specialSecrets:               specialSecrets,
 		appProtectEnabled:            input.AppProtectEnabled,
@@ -664,6 +673,8 @@ type namespacedInformer struct {
 	areCustomResourcesEnabled    bool
 	appProtectEnabled            bool
 	appProtectDosEnabled         bool
+	watchErrors                  *watchErrorTracker
+	dynWatchStates               *observedDynamicClient
 	stopCh                       chan struct{}
 	stopOnce                     sync.Once
 	cacheSyncs                   []cache.InformerSynced
@@ -673,7 +684,8 @@ func (lbc *LoadBalancerController) newNamespacedInformer(ns string) (*namespaced
 	nsi := &namespacedInformer{}
 	nsi.stopCh = make(chan struct{})
 	nsi.namespace = ns
-	nsi.sharedInformerFactory = informers.NewSharedInformerFactoryWithOptions(lbc.client, lbc.resync, informers.WithNamespace(ns))
+	nsi.watchErrors = lbc.watchErrors
+	nsi.sharedInformerFactory = informers.NewSharedInformerFactoryWithOptions(lbc.client, lbc.resync, informers.WithNamespace(nsi.namespace))
 
 	// create handlers for resources we care about
 	if err := nsi.addIngressHandler(createIngressHandlers(lbc)); err != nil {
@@ -685,24 +697,14 @@ func (lbc *LoadBalancerController) newNamespacedInformer(ns string) (*namespaced
 	if err := nsi.addEndpointSliceHandler(createEndpointSliceHandlers(lbc)); err != nil {
 		return nil, fmt.Errorf("failed to add endpoint slice handler for namespace %s: %w", ns, err)
 	}
-	nsi.addPodHandler()
-
-	secretsTweakListOptionsFunc := func(options *meta_v1.ListOptions) {
-		// Filter for helm release secrets.
-		helmSecretSelector := fields.OneTermNotEqualSelector(typeKeyword, helmReleaseType)
-		baseSelector, err := fields.ParseSelector(options.FieldSelector)
-
-		if err != nil {
-			options.FieldSelector = helmSecretSelector.String()
-		} else {
-			options.FieldSelector = fields.AndSelectors(baseSelector, helmSecretSelector).String()
-		}
+	if err := nsi.addPodHandler(); err != nil {
+		return nil, fmt.Errorf("failed to add pod handler for namespace %s: %w", ns, err)
 	}
 
 	var secretStores storesToSecretLister
 	for _, secretNs := range lbc.secretNamespacesFor(ns) {
-		factory := informers.NewSharedInformerFactoryWithOptions(lbc.client, lbc.resync, informers.WithNamespace(secretNs), informers.WithTweakListOptions(secretsTweakListOptionsFunc))
-		store, err := nsi.addSecretHandler(factory, createSecretHandlers(lbc))
+		factory := informers.NewSharedInformerFactoryWithOptions(lbc.client, lbc.resync, informers.WithNamespace(secretNs))
+		store, err := nsi.addSecretHandler(factory, secretNs, createSecretHandlers(lbc))
 		if err != nil {
 			return nil, fmt.Errorf("failed to add secret handler for namespace %s: %w", secretNs, err)
 		}
@@ -713,11 +715,11 @@ func (lbc *LoadBalancerController) newNamespacedInformer(ns string) (*namespaced
 		nsi.secretLister = secretStores
 	}
 
-	if err := lbc.addCustomResourceHandlers(nsi, ns); err != nil {
+	if err := lbc.addCustomResourceHandlers(nsi); err != nil {
 		return nil, err
 	}
 
-	if err := lbc.addAppProtectHandlers(nsi, ns); err != nil {
+	if err := lbc.addAppProtectHandlers(nsi); err != nil {
 		return nil, err
 	}
 
@@ -738,62 +740,79 @@ func (lbc *LoadBalancerController) secretNamespacesFor(ns string) []string {
 	}
 }
 
+func tweakSecretListOptions(options *meta_v1.ListOptions) {
+	// Filter for helm release secrets.
+	helmSecretSelector := fields.OneTermNotEqualSelector(typeKeyword, helmReleaseType)
+	baseSelector, err := fields.ParseSelector(options.FieldSelector)
+
+	if err != nil {
+		options.FieldSelector = helmSecretSelector.String()
+	} else {
+		options.FieldSelector = fields.AndSelectors(baseSelector, helmSecretSelector).String()
+	}
+}
+
 // addCustomResourceHandlers sets up informers and event handlers for custom resources (VirtualServer,
 // VirtualServerRoute, TransportServer, Policy) when custom resources are enabled.
-func (lbc *LoadBalancerController) addCustomResourceHandlers(nsi *namespacedInformer, ns string) error {
+func (lbc *LoadBalancerController) addCustomResourceHandlers(nsi *namespacedInformer) error {
 	if !lbc.areCustomResourcesEnabled {
 		return nil
 	}
 	nsi.areCustomResourcesEnabled = true
-	nsi.confSharedInformerFactory = k8s_nginx_informers.NewSharedInformerFactoryWithOptions(lbc.confClient, lbc.resync, k8s_nginx_informers.WithNamespace(ns))
+	nsi.confSharedInformerFactory = k8s_nginx_informers.NewSharedInformerFactoryWithOptions(lbc.confClient, lbc.resync, k8s_nginx_informers.WithNamespace(nsi.namespace))
 
 	if err := nsi.addVirtualServerHandler(createVirtualServerHandlers(lbc)); err != nil {
-		return fmt.Errorf("failed to add virtual server handler for namespace %s: %w", ns, err)
+		return fmt.Errorf("failed to add virtual server handler for namespace %s: %w", nsi.namespace, err)
 	}
 	if err := nsi.addVirtualServerRouteHandler(createVirtualServerRouteHandlers(lbc)); err != nil {
-		return fmt.Errorf("failed to add virtual server route handler for namespace %s: %w", ns, err)
+		return fmt.Errorf("failed to add virtual server route handler for namespace %s: %w", nsi.namespace, err)
 	}
 	if err := nsi.addTransportServerHandler(createTransportServerHandlers(lbc)); err != nil {
-		return fmt.Errorf("failed to add transport server handler for namespace %s: %w", ns, err)
+		return fmt.Errorf("failed to add transport server handler for namespace %s: %w", nsi.namespace, err)
 	}
 	if err := nsi.addPolicyHandler(createPolicyHandlers(lbc)); err != nil {
-		return fmt.Errorf("failed to add policy handler for namespace %s: %w", ns, err)
+		return fmt.Errorf("failed to add policy handler for namespace %s: %w", nsi.namespace, err)
 	}
 	return nil
 }
 
 // addAppProtectHandlers sets up informers and event handlers for App Protect and App Protect DoS
 // when the respective features are enabled.
-func (lbc *LoadBalancerController) addAppProtectHandlers(nsi *namespacedInformer, ns string) error {
+func (lbc *LoadBalancerController) addAppProtectHandlers(nsi *namespacedInformer) error {
 	if !lbc.appProtectEnabled && !lbc.appProtectDosEnabled {
 		return nil
 	}
-	nsi.dynInformerFactory = dynamicinformer.NewFilteredDynamicSharedInformerFactory(lbc.dynClient, 0, ns, nil)
+	dynClient := lbc.dynClient
+	if nsi.watchErrors != nil {
+		nsi.dynWatchStates = newObservedDynamicClient(lbc.dynClient)
+		dynClient = nsi.dynWatchStates
+	}
+	nsi.dynInformerFactory = dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 0, nsi.namespace, nil)
 	if lbc.appProtectEnabled {
 		nsi.appProtectEnabled = true
 		if err := nsi.addAppProtectPolicyHandler(createAppProtectPolicyHandlers(lbc)); err != nil {
-			return fmt.Errorf("failed to add app protect policy handler for namespace %s: %w", ns, err)
+			return fmt.Errorf("failed to add app protect policy handler for namespace %s: %w", nsi.namespace, err)
 		}
 		if err := nsi.addAppProtectLogConfHandler(createAppProtectLogConfHandlers(lbc)); err != nil {
-			return fmt.Errorf("failed to add app protect log conf handler for namespace %s: %w", ns, err)
+			return fmt.Errorf("failed to add app protect log conf handler for namespace %s: %w", nsi.namespace, err)
 		}
 
 		if !lbc.plmEnabled {
 			if err := nsi.addAppProtectUserSigHandler(createAppProtectUserSigHandlers(lbc)); err != nil {
-				return fmt.Errorf("failed to add app protect user sig handler for namespace %s: %w", ns, err)
+				return fmt.Errorf("failed to add app protect user sig handler for namespace %s: %w", nsi.namespace, err)
 			}
 		}
 	}
 	if lbc.appProtectDosEnabled {
 		nsi.appProtectDosEnabled = true
 		if err := nsi.addAppProtectDosPolicyHandler(createAppProtectDosPolicyHandlers(lbc)); err != nil {
-			return fmt.Errorf("failed to add app protect dos policy handler for namespace %s: %w", ns, err)
+			return fmt.Errorf("failed to add app protect dos policy handler for namespace %s: %w", nsi.namespace, err)
 		}
 		if err := nsi.addAppProtectDosLogConfHandler(createAppProtectDosLogConfHandlers(lbc)); err != nil {
-			return fmt.Errorf("failed to add app protect dos log conf handler for namespace %s: %w", ns, err)
+			return fmt.Errorf("failed to add app protect dos log conf handler for namespace %s: %w", nsi.namespace, err)
 		}
 		if err := nsi.addAppProtectDosProtectedResourceHandler(createAppProtectDosProtectedResourceHandlers(lbc)); err != nil {
-			return fmt.Errorf("failed to add app protect dos protected resource handler for namespace %s: %w", ns, err)
+			return fmt.Errorf("failed to add app protect dos protected resource handler for namespace %s: %w", nsi.namespace, err)
 		}
 	}
 	return nil
@@ -806,20 +825,32 @@ func (lbc *LoadBalancerController) AddSyncQueue(item interface{}) {
 
 // addSecretHandler adds the handler for the Secrets that factory watches and
 // returns the store that caches them.
-func (nsi *namespacedInformer) addSecretHandler(factory informers.SharedInformerFactory, handlers cache.ResourceEventHandlerFuncs) (cache.Store, error) {
-	informer := factory.Core().V1().Secrets().Informer()
+func (nsi *namespacedInformer) addSecretHandler(factory informers.SharedInformerFactory, secretNs string, handlers cache.ResourceEventHandlerFuncs) (cache.Store, error) {
+	state := &watchErrorState{}
+	secret := &api_v1.Secret{}
+	informer := factory.InformerFor(secret, func(client kubernetes.Interface, resync time.Duration) cache.SharedIndexInformer {
+		return newObservedInformer(client.CoreV1().Secrets(secretNs), client, secret, resync, tweakSecretListOptions, state.reset)
+	})
+	if err := nsi.watchErrors.setWatchErrorHandler(informer, api_v1.Resource("secrets"), secretNs, state); err != nil {
+		return nil, fmt.Errorf("failed to set watch error handler for Secrets in namespace %s: %w", secretNs, err)
+	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
 		return nil, fmt.Errorf("failed to add Secret event handler: %w", err)
 	}
 	nsi.secretInformerFactories = append(nsi.secretInformerFactories, factory)
-
 	nsi.cacheSyncs = append(nsi.cacheSyncs, informer.HasSynced)
 	return informer.GetStore(), nil
 }
 
 // addIngressHandler adds the handler for ingresses to the controller
 func (nsi *namespacedInformer) addIngressHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.sharedInformerFactory.Networking().V1().Ingresses().Informer()
+	informer, err := newCoreInformer(nsi, nsi.sharedInformerFactory, &networking.Ingress{}, networking.Resource("ingresses"), nil,
+		func(c kubernetes.Interface, ns string) resourceListWatcher[*networking.IngressList] {
+			return c.NetworkingV1().Ingresses(ns)
+		})
+	if err != nil {
+		return err
+	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
 		return fmt.Errorf("failed to add Ingress event handler: %w", err)
 	}
@@ -829,15 +860,38 @@ func (nsi *namespacedInformer) addIngressHandler(handlers cache.ResourceEventHan
 	return nil
 }
 
-func (nsi *namespacedInformer) addPodHandler() {
-	informer := nsi.sharedInformerFactory.Core().V1().Pods().Informer()
+func (nsi *namespacedInformer) addPodHandler() error {
+	informer, err := newCoreInformer(nsi, nsi.sharedInformerFactory, &api_v1.Pod{}, api_v1.Resource("pods"), nil,
+		func(c kubernetes.Interface, ns string) resourceListWatcher[*api_v1.PodList] {
+			return c.CoreV1().Pods(ns)
+		})
+	if err != nil {
+		return err
+	}
 	nsi.podLister = indexerToPodLister{Indexer: informer.GetIndexer()}
 
 	nsi.cacheSyncs = append(nsi.cacheSyncs, informer.HasSynced)
+	return nil
+}
+
+// setWatchErrorHandler sets the controller's watch error handler on an informer
+// of this namespace, so forbidden list and watch errors name the missing permission.
+// It must be called before the informer starts.
+func (nsi *namespacedInformer) setWatchErrorHandler(informer cache.SharedIndexInformer, resource schema.GroupResource, state *watchErrorState) error {
+	if err := nsi.watchErrors.setWatchErrorHandler(informer, resource, nsi.namespace, state); err != nil {
+		return fmt.Errorf("failed to set watch error handler for %s: %w", resource.String(), err)
+	}
+	return nil
 }
 
 func (nsi *namespacedInformer) addVirtualServerHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.confSharedInformerFactory.K8s().V1().VirtualServers().Informer()
+	informer, err := newConfInformer(nsi, &conf_v1.VirtualServer{}, conf_v1.Resource("virtualservers"),
+		func(c k8s_nginx.Interface, ns string) resourceListWatcher[*conf_v1.VirtualServerList] {
+			return c.K8sV1().VirtualServers(ns)
+		})
+	if err != nil {
+		return err
+	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
 		return fmt.Errorf("failed to add VirtualServer event handler: %w", err)
 	}
@@ -848,7 +902,13 @@ func (nsi *namespacedInformer) addVirtualServerHandler(handlers cache.ResourceEv
 }
 
 func (nsi *namespacedInformer) addVirtualServerRouteHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.confSharedInformerFactory.K8s().V1().VirtualServerRoutes().Informer()
+	informer, err := newConfInformer(nsi, &conf_v1.VirtualServerRoute{}, conf_v1.Resource("virtualserverroutes"),
+		func(c k8s_nginx.Interface, ns string) resourceListWatcher[*conf_v1.VirtualServerRouteList] {
+			return c.K8sV1().VirtualServerRoutes(ns)
+		})
+	if err != nil {
+		return err
+	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
 		return fmt.Errorf("failed to add VirtualServerRoute event handler: %w", err)
 	}
@@ -5572,4 +5632,299 @@ func (lbc *LoadBalancerController) isPodMarkedForDeletion() bool {
 	}
 
 	return false
+}
+
+// watchErrorTracker reports forbidden list and watch errors once per informer
+// until it completes a list. State belongs to the informer so a replacement
+// informer, for example when a namespace is re-watched, starts with a clean state.
+type watchErrorTracker struct {
+	logger *slog.Logger
+}
+
+func newWatchErrorTracker(logger *slog.Logger) *watchErrorTracker {
+	return &watchErrorTracker{logger: logger}
+}
+
+type watchErrorState struct {
+	reported atomic.Bool
+}
+
+func (s *watchErrorState) shouldReport() bool {
+	return s.reported.CompareAndSwap(false, true)
+}
+
+func (s *watchErrorState) reset() {
+	s.reported.Store(false)
+}
+
+func (t *watchErrorTracker) handler(resource schema.GroupResource, namespace string, state *watchErrorState) cache.WatchErrorHandlerWithContext {
+	if state == nil {
+		state = &watchErrorState{}
+	}
+	return func(ctx context.Context, r *cache.Reflector, err error) {
+		if !apierrors.IsForbidden(err) {
+			cache.DefaultWatchErrorHandler(ctx, r, err)
+			return
+		}
+		if state.shouldReport() {
+			nl.Errorf(t.logger, "missing permission: list and watch %s in %s; check the Role or ClusterRole bound to the NIC ServiceAccount: %v",
+				resource.String(), namespaceDescription(namespace), err)
+		}
+	}
+}
+
+// setWatchErrorHandler must run before the informer starts. A nil tracker
+// leaves client-go's default handler in place.
+func (t *watchErrorTracker) setWatchErrorHandler(informer cache.SharedIndexInformer, resource schema.GroupResource, namespace string, state *watchErrorState) error {
+	if t == nil {
+		return nil
+	}
+	return informer.SetWatchErrorHandlerWithContext(t.handler(resource, namespace, state))
+}
+
+func namespaceDescription(namespace string) string {
+	if namespace == "" {
+		return "all namespaces"
+	}
+	return "namespace " + namespace
+}
+
+type listResult interface {
+	runtime.Object
+	GetContinue() string
+}
+
+type resourceListWatcher[L listResult] interface {
+	List(ctx context.Context, opts meta_v1.ListOptions) (L, error)
+	Watch(ctx context.Context, opts meta_v1.ListOptions) (watch.Interface, error)
+}
+
+// observeList reports a completed list even if its resource version is unchanged.
+// client-go's pager calls List for each page; only the final page completes the list.
+func observeList[L listResult](
+	ctx context.Context,
+	listFn func(context.Context, meta_v1.ListOptions) (L, error),
+	opts meta_v1.ListOptions,
+	onListComplete func(),
+) (L, error) {
+	list, err := listFn(ctx, opts)
+	if err == nil && onListComplete != nil && list.GetContinue() == "" {
+		onListComplete()
+	}
+	return list, err
+}
+
+// A WatchList completes its list at the initial-events-end bookmark. An
+// ordinary watch can reconnect without listing and does not re-arm reporting.
+func observeWatch(
+	ctx context.Context,
+	watchFn func(context.Context, meta_v1.ListOptions) (watch.Interface, error),
+	opts meta_v1.ListOptions,
+	onListComplete func(),
+) (watch.Interface, error) {
+	w, err := watchFn(ctx, opts)
+	if err == nil && w != nil && onListComplete != nil && opts.SendInitialEvents != nil && *opts.SendInitialEvents {
+		return newWatchListObserver(w, onListComplete), nil
+	}
+	return w, err
+}
+
+type watchListObserver struct {
+	inner    watch.Interface
+	out      chan watch.Event
+	stopped  chan struct{}
+	stopOnce sync.Once
+}
+
+func newWatchListObserver(inner watch.Interface, onListComplete func()) watch.Interface {
+	w := &watchListObserver{
+		inner:   inner,
+		out:     make(chan watch.Event),
+		stopped: make(chan struct{}),
+	}
+	go w.run(onListComplete)
+	return w
+}
+
+func (w *watchListObserver) ResultChan() <-chan watch.Event {
+	return w.out
+}
+
+func (w *watchListObserver) Stop() {
+	w.stopOnce.Do(func() {
+		close(w.stopped)
+		w.inner.Stop()
+	})
+}
+
+func (w *watchListObserver) run(onListComplete func()) {
+	defer close(w.out)
+	observed := false
+	for {
+		select {
+		case <-w.stopped:
+			return
+		case event, ok := <-w.inner.ResultChan():
+			if !ok {
+				return
+			}
+			if !observed && isInitialEventsEndBookmark(event) {
+				select {
+				case <-w.stopped:
+					return
+				default:
+				}
+				observed = true
+				onListComplete()
+			}
+			select {
+			case w.out <- event:
+			case <-w.stopped:
+				return
+			}
+		}
+	}
+}
+
+func isInitialEventsEndBookmark(event watch.Event) bool {
+	if event.Type != watch.Bookmark || event.Object == nil {
+		return false
+	}
+	accessor, err := meta.Accessor(event.Object)
+	if err != nil {
+		return false
+	}
+	return accessor.GetAnnotations()[meta_v1.InitialEventsAnnotationKey] == "true"
+}
+
+func newObservedInformer[L listResult](
+	lw resourceListWatcher[L],
+	client any,
+	exampleObj runtime.Object,
+	resyncPeriod time.Duration,
+	tweakListOptions func(*meta_v1.ListOptions),
+	onListComplete func(),
+) cache.SharedIndexInformer {
+	listerWatcher := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, opts meta_v1.ListOptions) (runtime.Object, error) {
+			if tweakListOptions != nil {
+				tweakListOptions(&opts)
+			}
+			return observeList(ctx, lw.List, opts, onListComplete)
+		},
+		WatchFuncWithContext: func(ctx context.Context, opts meta_v1.ListOptions) (watch.Interface, error) {
+			if tweakListOptions != nil {
+				tweakListOptions(&opts)
+			}
+			return observeWatch(ctx, lw.Watch, opts, onListComplete)
+		},
+	}
+	return cache.NewSharedIndexInformerWithOptions(
+		cache.ToListWatcherWithWatchListSemantics(listerWatcher, client),
+		exampleObj,
+		cache.SharedIndexInformerOptions{
+			ResyncPeriod: resyncPeriod,
+			Indexers:     cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
+		},
+	)
+}
+
+func newCoreInformer[L listResult](
+	nsi *namespacedInformer,
+	factory informers.SharedInformerFactory,
+	exampleObj runtime.Object,
+	resource schema.GroupResource,
+	tweakListOptions func(*meta_v1.ListOptions),
+	listWatcher func(kubernetes.Interface, string) resourceListWatcher[L],
+) (cache.SharedIndexInformer, error) {
+	state := &watchErrorState{}
+	informer := factory.InformerFor(exampleObj, func(client kubernetes.Interface, resyncPeriod time.Duration) cache.SharedIndexInformer {
+		return newObservedInformer(listWatcher(client, nsi.namespace), client, exampleObj, resyncPeriod, tweakListOptions, state.reset)
+	})
+	if err := nsi.setWatchErrorHandler(informer, resource, state); err != nil {
+		return nil, err
+	}
+	return informer, nil
+}
+
+func newConfInformer[L listResult](
+	nsi *namespacedInformer,
+	exampleObj runtime.Object,
+	resource schema.GroupResource,
+	listWatcher func(k8s_nginx.Interface, string) resourceListWatcher[L],
+) (cache.SharedIndexInformer, error) {
+	state := &watchErrorState{}
+	informer := nsi.confSharedInformerFactory.InformerFor(exampleObj, func(client k8s_nginx.Interface, resyncPeriod time.Duration) cache.SharedIndexInformer {
+		return newObservedInformer(listWatcher(client, nsi.namespace), client, exampleObj, resyncPeriod, nil, state.reset)
+	})
+	if err := nsi.setWatchErrorHandler(informer, resource, state); err != nil {
+		return nil, err
+	}
+	return informer, nil
+}
+
+// Each dynamic client wrapper is used by one namespace's informer factory
+// or by the IngressLink informer. State is shared only within each resource.
+type observedDynamicClient struct {
+	inner  dynamic.Interface
+	mu     sync.Mutex
+	states map[schema.GroupVersionResource]*watchErrorState
+}
+
+func newObservedDynamicClient(inner dynamic.Interface) *observedDynamicClient {
+	return &observedDynamicClient{
+		inner:  inner,
+		states: make(map[schema.GroupVersionResource]*watchErrorState),
+	}
+}
+
+func (c *observedDynamicClient) stateFor(gvr schema.GroupVersionResource) *watchErrorState {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.states[gvr]
+	if !ok {
+		s = &watchErrorState{}
+		c.states[gvr] = s
+	}
+	return s
+}
+
+func (c *observedDynamicClient) IsWatchListSemanticsUnSupported() bool {
+	return watchlist.DoesClientNotSupportWatchListSemantics(c.inner)
+}
+
+func (c *observedDynamicClient) Resource(resource schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	return &observedNamespaceableResource{
+		NamespaceableResourceInterface: c.inner.Resource(resource),
+		onListComplete:                 c.stateFor(resource).reset,
+	}
+}
+
+type observedNamespaceableResource struct {
+	dynamic.NamespaceableResourceInterface
+	onListComplete func()
+}
+
+// Dynamic informers call Namespace even for an all-namespaces watch.
+func (r *observedNamespaceableResource) Namespace(ns string) dynamic.ResourceInterface {
+	return &observedDynamicResource{
+		ResourceInterface: r.NamespaceableResourceInterface.Namespace(ns),
+		onListComplete:    r.onListComplete,
+	}
+}
+
+type observedDynamicResource struct {
+	dynamic.ResourceInterface
+	onListComplete func()
+}
+
+func (r *observedDynamicResource) List(ctx context.Context, opts meta_v1.ListOptions) (*unstructured.UnstructuredList, error) {
+	return observeList(ctx, r.ResourceInterface.List, opts, r.onListComplete)
+}
+
+func (r *observedDynamicResource) Watch(ctx context.Context, opts meta_v1.ListOptions) (watch.Interface, error) {
+	return observeWatch(ctx, r.ResourceInterface.Watch, opts, r.onListComplete)
 }
