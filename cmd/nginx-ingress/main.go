@@ -965,7 +965,9 @@ func getAndValidateSecret(kubeClient kubernetes.Interface, secretNsName string, 
 	}
 	secret, err = kubeClient.CoreV1().Secrets(ns).Get(context.TODO(), name, meta_v1.GetOptions{})
 	if err != nil {
-		err = forbiddenError(err, "get", api_v1.Resource("secrets"), ns, name, "")
+		if k8serrors.IsForbidden(err) {
+			return nil, forbiddenError(err, "get", api_v1.Resource("secrets"), ns, name, "")
+		}
 		return nil, fmt.Errorf("could not find %v: %w", secretNsName, err)
 	}
 	err = secrets.ValidateSecretForRole(secret, role)

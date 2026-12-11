@@ -861,7 +861,7 @@ func TestStartupReadsNameMissingPermission(t *testing.T) {
 				_, err := getAndValidateSecret(c, "team-a/default-tls", secrets.RoleTLS)
 				return err
 			},
-			want: `could not find team-a/default-tls: missing permission: get secrets "default-tls" in namespace team-a;`,
+			want: `missing permission: get secrets "default-tls" in namespace team-a;`,
 		},
 	}
 
@@ -876,8 +876,8 @@ func TestStartupReadsNameMissingPermission(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected an error, got none")
 			}
-			if !strings.Contains(err.Error(), test.want) {
-				t.Errorf("error = %q, want it to contain %q", err.Error(), test.want)
+			if !strings.HasPrefix(err.Error(), test.want) {
+				t.Errorf("error = %q, want prefix %q", err.Error(), test.want)
 			}
 			if !k8serrors.IsForbidden(err) {
 				t.Errorf("error = %v, want it to wrap a forbidden error", err)

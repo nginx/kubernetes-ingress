@@ -117,7 +117,7 @@ func createAppProtectUserSigHandlers(lbc *LoadBalancerController) cache.Resource
 // addAppProtectPolicyHandler creates dynamic informers for custom appprotect policy resource
 func (nsi *namespacedInformer) addAppProtectPolicyHandler(handlers cache.ResourceEventHandlerFuncs) error {
 	informer := nsi.dynInformerFactory.ForResource(appprotect.PolicyGVR).Informer()
-	if err := nsi.setWatchErrorHandler(informer, appprotect.PolicyGVR.GroupResource()); err != nil {
+	if err := nsi.setWatchErrorHandler(informer, appprotect.PolicyGVR.GroupResource(), nsi.dynWatchStates.stateFor(appprotect.PolicyGVR)); err != nil {
 		return err
 	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
@@ -132,7 +132,7 @@ func (nsi *namespacedInformer) addAppProtectPolicyHandler(handlers cache.Resourc
 // addAppProtectLogConfHandler creates dynamic informer for custom appprotect logging config resource
 func (nsi *namespacedInformer) addAppProtectLogConfHandler(handlers cache.ResourceEventHandlerFuncs) error {
 	informer := nsi.dynInformerFactory.ForResource(appprotect.LogConfGVR).Informer()
-	if err := nsi.setWatchErrorHandler(informer, appprotect.LogConfGVR.GroupResource()); err != nil {
+	if err := nsi.setWatchErrorHandler(informer, appprotect.LogConfGVR.GroupResource(), nsi.dynWatchStates.stateFor(appprotect.LogConfGVR)); err != nil {
 		return err
 	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
@@ -147,7 +147,7 @@ func (nsi *namespacedInformer) addAppProtectLogConfHandler(handlers cache.Resour
 // addAppProtectUserSigHandler creates dynamic informer for custom appprotect user defined signature resource
 func (nsi *namespacedInformer) addAppProtectUserSigHandler(handlers cache.ResourceEventHandlerFuncs) error {
 	informer := nsi.dynInformerFactory.ForResource(appprotect.UserSigGVR).Informer()
-	if err := nsi.setWatchErrorHandler(informer, appprotect.UserSigGVR.GroupResource()); err != nil {
+	if err := nsi.setWatchErrorHandler(informer, appprotect.UserSigGVR.GroupResource(), nsi.dynWatchStates.stateFor(appprotect.UserSigGVR)); err != nil {
 		return err
 	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {

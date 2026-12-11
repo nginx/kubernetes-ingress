@@ -10,6 +10,7 @@ import (
 	"github.com/nginx/kubernetes-ingress/internal/k8s/secrets"
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 	conf_v1 "github.com/nginx/kubernetes-ingress/pkg/apis/configuration/v1"
+	k8s_nginx "github.com/nginx/kubernetes-ingress/pkg/client/clientset/versioned"
 	api_v1 "k8s.io/api/core/v1"
 	meta_v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
@@ -50,8 +51,11 @@ func createTransportServerHandlers(lbc *LoadBalancerController) cache.ResourceEv
 }
 
 func (nsi *namespacedInformer) addTransportServerHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.confSharedInformerFactory.K8s().V1().TransportServers().Informer()
-	if err := nsi.setWatchErrorHandler(informer, conf_v1.Resource("transportservers")); err != nil {
+	informer, err := newConfInformer(nsi, &conf_v1.TransportServer{}, conf_v1.Resource("transportservers"),
+		func(c k8s_nginx.Interface, ns string) resourceListWatcher[*conf_v1.TransportServerList] {
+			return c.K8sV1().TransportServers(ns)
+		})
+	if err != nil {
 		return err
 	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {

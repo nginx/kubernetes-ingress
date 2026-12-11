@@ -7,6 +7,7 @@ import (
 	"github.com/nginx/kubernetes-ingress/internal/k8s/appprotectdos"
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 	"github.com/nginx/kubernetes-ingress/pkg/apis/dos/v1beta1"
+	k8s_nginx "github.com/nginx/kubernetes-ingress/pkg/client/clientset/versioned"
 	api_v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
@@ -92,7 +93,7 @@ func createAppProtectDosProtectedResourceHandlers(lbc *LoadBalancerController) c
 // addAppProtectDosPolicyHandler creates dynamic informers for custom appprotectdos policy resource
 func (nsi *namespacedInformer) addAppProtectDosPolicyHandler(handlers cache.ResourceEventHandlerFuncs) error {
 	informer := nsi.dynInformerFactory.ForResource(appprotectdos.DosPolicyGVR).Informer()
-	if err := nsi.setWatchErrorHandler(informer, appprotectdos.DosPolicyGVR.GroupResource()); err != nil {
+	if err := nsi.setWatchErrorHandler(informer, appprotectdos.DosPolicyGVR.GroupResource(), nsi.dynWatchStates.stateFor(appprotectdos.DosPolicyGVR)); err != nil {
 		return err
 	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
@@ -107,7 +108,7 @@ func (nsi *namespacedInformer) addAppProtectDosPolicyHandler(handlers cache.Reso
 // addAppProtectDosLogConfHandler creates dynamic informer for custom appprotectdos logging config resource
 func (nsi *namespacedInformer) addAppProtectDosLogConfHandler(handlers cache.ResourceEventHandlerFuncs) error {
 	informer := nsi.dynInformerFactory.ForResource(appprotectdos.DosLogConfGVR).Informer()
-	if err := nsi.setWatchErrorHandler(informer, appprotectdos.DosLogConfGVR.GroupResource()); err != nil {
+	if err := nsi.setWatchErrorHandler(informer, appprotectdos.DosLogConfGVR.GroupResource(), nsi.dynWatchStates.stateFor(appprotectdos.DosLogConfGVR)); err != nil {
 		return err
 	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
@@ -121,8 +122,11 @@ func (nsi *namespacedInformer) addAppProtectDosLogConfHandler(handlers cache.Res
 
 // addAppProtectDosProtectedResourceHandler creates dynamic informers for custom appprotectdos protected resource
 func (nsi *namespacedInformer) addAppProtectDosProtectedResourceHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.confSharedInformerFactory.Appprotectdos().V1beta1().DosProtectedResources().Informer()
-	if err := nsi.setWatchErrorHandler(informer, v1beta1.Resource("dosprotectedresources")); err != nil {
+	informer, err := newConfInformer(nsi, &v1beta1.DosProtectedResource{}, v1beta1.Resource("dosprotectedresources"),
+		func(c k8s_nginx.Interface, ns string) resourceListWatcher[*v1beta1.DosProtectedResourceList] {
+			return c.AppprotectdosV1beta1().DosProtectedResources(ns)
+		})
+	if err != nil {
 		return err
 	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
