@@ -5694,6 +5694,63 @@ func TestGenerateNginxCfgForSSLRedirectDeprecationWarnings(t *testing.T) {
 	}
 }
 
+func TestGetAppProtectAnnotations(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		want        []string
+	}{
+		{
+			name:        "empty annotations returns nil",
+			annotations: map[string]string{},
+			want:        nil,
+		},
+		{
+			name: "unrelated annotations returns nil",
+			annotations: map[string]string{
+				PoliciesAnnotationPlus: "waf-policy",
+			},
+			want: nil,
+		},
+		{
+			name: "single app-protect-enable annotation",
+			annotations: map[string]string{
+				AppProtectEnableAnnotation: "True",
+			},
+			want: []string{AppProtectEnableAnnotation},
+		},
+		{
+			name: "all five annotations returned in deterministic order",
+			annotations: map[string]string{
+				AppProtectLogConfDstAnnotation: "syslog:server=127.0.0.1:514",
+				AppProtectPolicyAnnotation:     "default/dataguard-alarm",
+				AppProtectEnableAnnotation:     "True",
+				AppProtectLogEnableAnnotation:  "True",
+				AppProtectLogConfAnnotation:    "default/logconf",
+			},
+			want: []string{
+				AppProtectEnableAnnotation,
+				AppProtectPolicyAnnotation,
+				AppProtectLogEnableAnnotation,
+				AppProtectLogConfAnnotation,
+				AppProtectLogConfDstAnnotation,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := GetAppProtectAnnotations(tc.annotations)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("GetAppProtectAnnotations() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestCreateExternalAuthUpstream(t *testing.T) {
 	t.Parallel()
 

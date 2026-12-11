@@ -3,8 +3,15 @@ NGINX Ingress Controller {{ .Chart.AppVersion }} has been installed.
 For release notes, see: https://docs.nginx.com/nginx-ingress-controller/changelog/
 
 For Helm installation instructions, see: https://docs.nginx.com/nginx-ingress-controller/install/helm/
+{{- if and .Values.controller.appprotect .Values.controller.appprotect.enable (not .Values.controller.appprotect.v5) }}
 
-{{ if .Release.IsUpgrade -}}
+WARNING: F5 WAF for NGINX v4 (in-pod compilation) is deprecated and will be removed in a future release.
+Please migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM) by switching controller.image to a WAF v5 image, setting controller.appprotect.v5=true, and configuring controller.appprotect.plmStorage.
+For migration instructions, see: https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/
+For legacy documentation, see: https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/
+{{- end }}
+{{- if .Release.IsUpgrade }}
+
 If you are upgrading from a version of the chart that uses older Custom Resource Definitions (CRD) it is necessary to manually upgrade the CRDs as this is not managed by Helm.
 To update to the latest version of the CRDs:
   $ kubectl apply -f https://raw.githubusercontent.com/nginx/kubernetes-ingress/v{{ .Chart.AppVersion }}/deploy/crds.yaml

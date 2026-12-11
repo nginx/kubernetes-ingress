@@ -2638,12 +2638,56 @@ func (lbc *LoadBalancerController) syncIngress(task task) {
 		changes, problems = lbc.configuration.DeleteIngress(key)
 	} else {
 		nl.Debugf(l, "Adding or Updating Ingress: %v", key)
+		lbc.warnLegacyAppProtectIngressAnnotations(l, ing)
 
 		changes, problems = lbc.configuration.AddOrUpdateIngress(ing)
 	}
 
 	lbc.processChanges(changes)
 	lbc.processProblems(problems)
+}
+
+// warnLegacyAppProtectIngressAnnotations logs a warning and emits a dedicated
+// AppProtectV4Deprecated event when an Ingress uses deprecated WAF v4
+// appprotect.f5.com/* annotations (without PLM; PLM warns via PolicyWarnings in
+// createIngressEx because legacy annotations are ignored when PLM is enabled).
+func (lbc *LoadBalancerController) warnLegacyAppProtectIngressAnnotations(l *slog.Logger, ing *networking.Ingress) {
+	if ing == nil || !lbc.appProtectEnabled || lbc.plmEnabled {
+		return
+	}
+	presentWAFAnnotations := configs.GetAppProtectAnnotations(ing.Annotations)
+	if len(presentWAFAnnotations) == 0 {
+		return
+	}
+	class, _ := ingressClassForIngress(ing)
+	if class != lbc.ingressClass {
+		return
+	}
+	msg := fmt.Sprintf(
+		"Ingress %s/%s uses deprecated App Protect annotation(s) %s (WAF v4), which will be removed in a future release. Use a WAF Policy resource with '%s' and Policy Lifecycle Management (PLM) instead: %s",
+		ing.Namespace, ing.Name, strings.Join(presentWAFAnnotations, ", "), configs.PoliciesAnnotationPlus, configs.WAFV4MigrationGuideURL,
+	)
+	nl.Warn(l, msg)
+	if lbc.recorder != nil {
+		lbc.recorder.Event(ing, api_v1.EventTypeWarning, nl.EventReasonAppProtectV4Deprecated, msg)
+	}
+}
+
+// plmIgnoredAppProtectAnnotations returns the legacy App Protect policy/log
+// reference and log-destination annotations that createIngressEx skips when PLM
+// is enabled.
+func plmIgnoredAppProtectAnnotations(annotations map[string]string) []string {
+	var ignored []string
+	if annotations[configs.AppProtectPolicyAnnotation] != "" {
+		ignored = append(ignored, configs.AppProtectPolicyAnnotation)
+	}
+	if annotations[configs.AppProtectLogConfAnnotation] != "" {
+		ignored = append(ignored, configs.AppProtectLogConfAnnotation)
+	}
+	if annotations[configs.AppProtectLogConfDstAnnotation] != "" {
+		ignored = append(ignored, configs.AppProtectLogConfDstAnnotation)
+	}
+	return ignored
 }
 
 func (lbc *LoadBalancerController) updateIngressMetrics() {
@@ -3707,12 +3751,15 @@ func (lbc *LoadBalancerController) createIngressEx(ing *networking.Ingress, vali
 					ingEx.AppProtectLogs = logConf
 				}
 			}
-		} else if lbc.appProtectEnabled && lbc.plmEnabled &&
-			(ingEx.Ingress.Annotations[configs.AppProtectPolicyAnnotation] != "" ||
-				ingEx.Ingress.Annotations[configs.AppProtectLogConfAnnotation] != "") {
-			msg := fmt.Sprintf("Ingress %v/%v uses legacy App Protect annotations, which are not supported when PLM is enabled", ing.Namespace, ing.Name)
-			nl.Warnf(lbc.Logger, "%s", msg)
-			ingEx.PolicyWarnings = append(ingEx.PolicyWarnings, msg)
+		} else if lbc.appProtectEnabled && lbc.plmEnabled {
+			if ignored := plmIgnoredAppProtectAnnotations(ingEx.Ingress.Annotations); len(ignored) > 0 {
+				msg := fmt.Sprintf(
+					"Ingress %v/%v uses legacy App Protect annotations (%s), which are not supported when PLM is enabled. Use a WAF Policy resource with '%s' instead: %s",
+					ing.Namespace, ing.Name, strings.Join(ignored, ", "), configs.PoliciesAnnotationPlus, configs.WAFV4MigrationGuideURL,
+				)
+				nl.Warnf(lbc.Logger, "%s", msg)
+				ingEx.PolicyWarnings = append(ingEx.PolicyWarnings, msg)
+			}
 		}
 
 		if lbc.appProtectDosEnabled {
@@ -5325,10 +5372,8 @@ func (lbc *LoadBalancerController) HasCorrectIngressClass(obj interface{}) bool 
 	case *conf_v1.Policy:
 		class = obj.Spec.IngressClass
 	case *networking.Ingress:
-		class = obj.Annotations[ingressClassKey]
-		if class == "" && obj.Spec.IngressClassName != nil {
-			class = *obj.Spec.IngressClassName
-		} else if class != "" {
+		class, fromAnnotation := ingressClassForIngress(obj)
+		if fromAnnotation {
 			// the annotation takes precedence over the field
 			nl.Warnf(lbc.Logger, "Using the DEPRECATED annotation 'kubernetes.io/ingress.class'. The 'ingressClassName' field will be ignored.")
 		}
@@ -5339,6 +5384,19 @@ func (lbc *LoadBalancerController) HasCorrectIngressClass(obj interface{}) bool 
 	}
 
 	return class == lbc.ingressClass || class == ""
+}
+
+// ingressClassForIngress returns the effective ingress class for ing (with the
+// legacy kubernetes.io/ingress.class annotation taking precedence over
+// spec.ingressClassName) and reports whether it came from the annotation.
+func ingressClassForIngress(ing *networking.Ingress) (class string, fromAnnotation bool) {
+	if class = ing.Annotations[ingressClassKey]; class != "" {
+		return class, true
+	}
+	if ing.Spec.IngressClassName != nil {
+		return *ing.Spec.IngressClassName, false
+	}
+	return "", false
 }
 
 // isHealthCheckEnabled checks if health checks are enabled so we can only query pods if enabled.
