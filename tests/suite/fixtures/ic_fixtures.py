@@ -13,6 +13,7 @@ from suite.utils.resources_utils import (
     cleanup_rbac,
     configure_rbac_with_ap,
     configure_rbac_with_dos,
+    copy_file_to_ic,
     create_dos_arbitrator,
     create_ingress_controller,
     create_ingress_controller_wafv5,
@@ -319,17 +320,7 @@ def crd_ingress_controller_with_waf_v5(
             )
         try:
             pod_name = get_first_pod_name(kube_apis.v1, namespace, IC_SELECTOR)
-            dest_path = "/etc/app_protect/bundles/wafv5.tgz"
-            src_path = f"{dir}/wafv5.tgz"
-            result = subprocess.run(
-                ["kubectl", "cp", src_path, f"{namespace}/{pod_name}:{dest_path}", "-c", "nginx-plus-ingress"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"kubectl cp failed: {result.stderr}")
-
+            copy_file_to_ic(kube_apis.v1, f"{dir}/wafv5.tgz", "/etc/app_protect/bundles/wafv5.tgz", pod_name, namespace)
         except Exception as ex:
             pytest.fail(f"Failed to copy WAFv5 bundle into the pod: {ex}")
 
