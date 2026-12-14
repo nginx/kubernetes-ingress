@@ -394,23 +394,24 @@ debian-image-nap-dos-plus-agent: build ## Create Docker image for Ingress Contro
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 ###### NIC on Google distroless (gcr.io/distroless/cc-debian13) ######
-# The image is Google's unmodified base plus one layer built from Debian 13 packages; it has no shell. Uses the binary from `make build`.
-DISTROLESS_DOCKER_CMD = docker build --platform linux/$(strip $(ARCH)) $(strip $(DOCKER_BUILD_OPTIONS)) --target distroless -f build/Dockerfile -t $(BUILD_IMAGE) .
+# The image is Google's unmodified base plus one layer built from Debian 13 packages; it has no shell.
+# TARGET selects the build of NIC as for the other images: local, container or goreleaser (the distroless-$(TARGET) stage).
+DISTROLESS_DOCKER_CMD = docker build --platform linux/$(strip $(ARCH)) $(strip $(DOCKER_BUILD_OPTIONS)) --target distroless-$(strip $(TARGET)) -f build/Dockerfile -t $(BUILD_IMAGE) .
 
 .PHONY: distroless-image
 distroless-image: build ## Create Docker image for Ingress Controller (Google distroless with NGINX)
-	$(DISTROLESS_DOCKER_CMD) $(OSS_ARGS) --build-arg DISTROLESS_OS=distroless-debian \
+	$(DISTROLESS_DOCKER_CMD) $(OSS_ARGS) --build-arg BUILD_OS=distroless-debian \
 		--build-arg OSS_PACKAGE_REPO=$(OSS_REPO) \
 		--build-arg NGINX_OSS_VERSION=$(NGINX_OSS_VERSION) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 .PHONY: distroless-image-plus
 distroless-image-plus: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus)
-	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=distroless-debian-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 .PHONY: distroless-image-nap-v5-plus-agent
 distroless-image-nap-v5-plus-agent: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus, NGINX App Protect WAFv5 and Agent v3)
-	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-nap-v5-agent \
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=distroless-debian-plus-nap-v5-agent \
 		--build-arg WAF_PACKAGE_REPO=$(WAF_REPO) \
 		--build-arg NAP_WAF_VERSION=$(NAP_WAF_VERSION) \
 		--build-arg NAP_WAF_PLUGIN_VERSION=$(NAP_WAF_PLUGIN_VERSION) \
@@ -418,17 +419,17 @@ distroless-image-nap-v5-plus-agent: build ## Create Docker image for Ingress Con
 
 .PHONY: distroless-image-dos-plus
 distroless-image-dos-plus: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus, NGINX App Protect DoS and Agent v3)
-	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-nap-dos \
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=distroless-debian-plus-nap-dos \
 		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 .PHONY: distroless-image-plus-fips
 distroless-image-plus-fips: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus and FIPS)
-	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-fips --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=distroless-debian-plus-fips --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 .PHONY: distroless-image-nap-v5-plus-fips-agent
 distroless-image-nap-v5-plus-fips-agent: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus, NGINX App Protect WAFv5, FIPS and Agent v3)
-	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-nap-v5-fips-agent \
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=distroless-debian-plus-nap-v5-fips-agent \
 		--build-arg WAF_PACKAGE_REPO=$(WAF_REPO) \
 		--build-arg NAP_WAF_VERSION=$(NAP_WAF_VERSION) \
 		--build-arg NAP_WAF_PLUGIN_VERSION=$(NAP_WAF_PLUGIN_VERSION) \
@@ -436,7 +437,7 @@ distroless-image-nap-v5-plus-fips-agent: build ## Create Docker image for Ingres
 
 .PHONY: distroless-image-dos-plus-fips
 distroless-image-dos-plus-fips: build ## Create Docker image for Ingress Controller (Google distroless with NGINX Plus, NGINX App Protect DoS, FIPS and Agent v3)
-	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg DISTROLESS_OS=distroless-debian-plus-nap-dos-fips \
+	$(DISTROLESS_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=distroless-debian-plus-nap-dos-fips \
 		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
@@ -528,7 +529,7 @@ ubi10-dependency-image-local: ## Build UBI10 dependency image locally (no push).
 .PHONY: all-images ## Create all the Docker images for Ingress Controller
 all-images:
 	docker builder prune -af; \
-	images="alpine-image alpine-image-nap-plus-fips alpine-image-nap-plus-fips-agent alpine-image-nap-v5-plus-fips alpine-image-nap-v5-plus-fips-agent alpine-image-plus alpine-image-plus-fips debian-image debian-image-dos-plus debian-image-nap-dos-plus debian-image-nap-dos-plus-agent debian-image-nap-plus debian-image-nap-plus-agent debian-image-nap-v5-plus debian-image-nap-v5-plus-agent debian-image-plus ubi-image ubi-image-dos-plus ubi-image-nap-dos-plus ubi-image-nap-dos-plus-agent ubi-image-nap-plus ubi-image-nap-plus-agent ubi-image-nap-v5-plus ubi-image-nap-v5-plus-agent ubi-image-plus"; \
+	images="alpine-image alpine-image-nap-plus-fips alpine-image-nap-plus-fips-agent alpine-image-nap-v5-plus-fips alpine-image-nap-v5-plus-fips-agent alpine-image-plus alpine-image-plus-fips debian-image debian-image-dos-plus debian-image-nap-dos-plus debian-image-nap-dos-plus-agent debian-image-nap-plus debian-image-nap-plus-agent debian-image-nap-v5-plus debian-image-nap-v5-plus-agent debian-image-plus distroless-image distroless-image-dos-plus distroless-image-dos-plus-fips distroless-image-nap-v5-plus-agent distroless-image-nap-v5-plus-fips-agent distroless-image-plus distroless-image-plus-fips ubi-image ubi-image-dos-plus ubi-image-nap-dos-plus ubi-image-nap-dos-plus-agent ubi-image-nap-plus ubi-image-nap-plus-agent ubi-image-nap-v5-plus ubi-image-nap-v5-plus-agent ubi-image-plus"; \
 	for img in $$images; do \
 		TAG="$(strip $(TAG))-$$img" make $$img; \
 	done
