@@ -214,7 +214,7 @@ The `matrix-images-*.json` rows use `build_os` / `image` / `tag_suffix` and are 
 - `matrix-images-plus.json`: debian-plus, alpine-plus, alpine-plus-fips, ubi-10-plus, distroless-debian-plus, distroless-debian-plus-fips
 - `matrix-images-plus-lts.json`: LTS Plus image definitions
 - `matrix-images-nap.json`: WAF v4/v5, DoS, UBI 10 (amd64 only). WAF images appear **twice** -- the unsuffixed entry pins nginx-agent v2 and the `-agent` suffixed entry pins v3. DoS images package Agent v3 by default under standard tags (unsuffixed and `-ubi`) and do not have `-agent` variants.
-- Google distroless rows (`distroless-debian*` build_os) set `target: distroless-goreleaser`, which installs the matching package stage's files on `gcr.io/distroless/cc-debian13`. They are built in CI but not published yet.
+- Google distroless rows (`distroless-debian*` build_os) set `target: distroless-goreleaser`, which installs the matching package stage's files on `gcr.io/distroless/cc-debian13`. They are built and smoke-tested in CI but not published yet; the FIPS ones aren't smoke-tested.
 - `matrix-smoke-oss.json`, `matrix-smoke-plus.json`, `matrix-smoke-nap.json`: Smoke test matrices
 - `matrix-regression.json`: Regression test matrix (K8s version combinations)
 - `patch-images.json`, `patch-images-lts.json`: Patch image definitions for `patch-image.yml`
