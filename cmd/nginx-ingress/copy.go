@@ -59,22 +59,23 @@ func copySymlink(src, dst string) error {
 }
 
 func copyFile(src, dst string, perm fs.FileMode) error {
+	// #nosec G304 -- src is a file that copyDir found under nginxConfigDir, which is in the image
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 
 	if err := removeIfExists(dst); err != nil {
 		return err
 	}
+	// #nosec G304 -- dst is under the directory the pod spec passes to -copy-nginx-config-to
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
+		return errors.Join(err, out.Close())
 	}
 	return out.Close()
 }

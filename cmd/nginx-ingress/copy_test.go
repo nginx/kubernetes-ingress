@@ -26,6 +26,7 @@ func assertCopied(t *testing.T, dst, content string, perm fs.FileMode) {
 	require.True(t, info.Mode().IsRegular(), "%s is not a regular file", dst)
 	assert.Equal(t, perm&0o700, info.Mode().Perm()&0o700, "owner bits of %s", dst)
 	assert.Zero(t, info.Mode().Perm()&^perm, "%s has bits its source doesn't have", dst)
+	// #nosec G304 -- dst is a file the test copied into its temporary directory
 	got, err := os.ReadFile(dst)
 	require.NoError(t, err)
 	assert.Equal(t, content, string(got))
