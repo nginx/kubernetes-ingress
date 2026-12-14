@@ -19,12 +19,21 @@ on:
         description: "Release branch to build from (e.g. release-5.5, release-2026-lts)"
         required: true
         type: string
+      f5_repos:
+        type: choice
+        description: "F5 package mirrors (Alpine, Debian, UBI, EPEL, Fedora) for the image builds, from the F5_REMOTE_*_REPO or F5_VIRTUAL_*_REPO variables; variable uses the F5_REPOS variable (set force to rebuild the base images)"
+        required: false
+        default: variable
+        options:
+          - variable
+          - remote
+          - virtual
       dry_run:
         description: "Dry Run?"
         type: boolean
         default: false
       skip_step:
-        description: "list of jobs to skip, comma-separated (e.g. build-artifacts,push-prep-images,stage-helm-chart,azure-upload)"
+        description: "list of jobs to skip, comma-separated (e.g. build-artifacts,push-prep-images,stage-helm-chart,push-f5-registry,azure-upload)"
         type: string
         required: false
 
@@ -120,6 +129,7 @@ jobs:
       go-md5: ${{ needs.variables.outputs.go_code_md5 }}
       docker-md5: ${{ needs.variables.outputs.docker_md5 }}
       runner: ${{ vars.RELEASE_RUNNER || 'aw-ubuntu-24.04-amd64' }}
+      f5-repos: ${{ inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS }}
       write-to-cache: true
       read-from-cache: false
     secrets: inherit
@@ -208,6 +218,33 @@ jobs:
       nginx_helm_repo: false
       runner: "aw-ubuntu-24.04-amd64"
       oci_registries: "oci://docker-mgmt-test.nginx.com/nginx-ic/lts/helm"
+    secrets: inherit
+
+  # Non-blocking leaf: nothing depends on it, so an F5 registry failure never
+  # holds up binaries or azure-upload. Retry via a dispatch of push-f5-registry.yml.
+  # stage-helm-chart is always skipped on dry runs, so dry_run accepts that skip.
+  push-f5-registry:
+    name: Push to F5 Registry
+    if: >-
+      github.repository == 'nginx/kubernetes-ingress-internal' && (
+      !cancelled() &&
+      needs.variables.result == 'success' &&
+      (needs.push-prep-images.result == 'success' ||
+      (needs.push-prep-images.result == 'skipped' && contains(inputs.skip_step, 'push-prep-images'))) &&
+      (needs.stage-helm-chart.result == 'success' ||
+      (needs.stage-helm-chart.result == 'skipped' && (inputs.dry_run || contains(inputs.skip_step, 'stage-helm-chart')))) &&
+      !contains(inputs.skip_step, 'push-f5-registry')
+      )
+    needs: [variables, push-prep-images, stage-helm-chart]
+    permissions:
+      contents: read
+      id-token: write # for getting ID token to login to docker-mgmt-test.nginx.com
+    uses: ./.github/workflows/push-f5-registry.yml
+    with:
+      version: ${{ inputs.lts_version }}
+      chart_version: ${{ needs.variables.outputs.chart_version }}
+      lts: true
+      dry_run: ${{ inputs.dry_run }}
     secrets: inherit
 
   binaries:
