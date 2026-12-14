@@ -480,13 +480,13 @@ func (m *recordingFakeManager) UpdateServersInPlus(upstream string, servers []st
 
 // endpointFailureManager simulates per-resource config write failures, such as a
 // config that `nginx -t` rejects under -enable-config-safety. CreateConfig and
-// CreateStreamConfig fail for any name in failNames and record every successful write.
+// CreateStreamConfig fail for any name in failNames and record successful validations.
 // Reloads and Plus API writes are counted by the embedded recordingBatchManager.
 type endpointFailureManager struct {
 	*recordingBatchManager
 	failNames map[string]bool
-	mu        sync.Mutex
-	written   []string
+	unchanged bool
+	validated []string
 }
 
 func newEndpointFailureManager(failNames ...string) *endpointFailureManager {
@@ -504,10 +504,8 @@ func (m *endpointFailureManager) record(name string) (bool, error) {
 	if m.failNames[name] {
 		return false, fmt.Errorf("simulated config write failure for %s", name)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.written = append(m.written, name)
-	return true, nil
+	m.validated = append(m.validated, name)
+	return !m.unchanged, nil
 }
 
 func (m *endpointFailureManager) CreateConfig(name string, _ []byte) (bool, error) {
@@ -516,12 +514,6 @@ func (m *endpointFailureManager) CreateConfig(name string, _ []byte) (bool, erro
 
 func (m *endpointFailureManager) CreateStreamConfig(name string, _ []byte) (bool, error) {
 	return m.record(name)
-}
-
-func (m *endpointFailureManager) wasWritten(name string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Contains(m.written, name)
 }
 
 func TestUpdatePlusExternalAuthEndpoints(t *testing.T) {
@@ -671,10 +663,11 @@ func TestUpdateEndpointsMergeableIngressFailsWithInvalidTemplate(t *testing.T) {
 
 // endpointFailureKind describes one UpdateEndpoints* function under test.
 type endpointFailureKind struct {
-	name       string
-	configName func(name string) string
-	update     func(cnf *Configurator, names []string) error
-	apiWrites  func(m *endpointFailureManager) int32
+	name                 string
+	configName           func(name string) string
+	update               func(cnf *Configurator, names []string) error
+	apiWrites            func(m *endpointFailureManager) int32
+	apiWritesPerResource int
 }
 
 // endpointFailureVariant describes one ordering of healthy and failing resources.
@@ -682,8 +675,9 @@ type endpointFailureVariant struct {
 	name        string
 	isPlus      bool
 	order       []string
+	unchanged   bool
+	pending     bool
 	wantReloads int32
-	wantAPI     bool
 }
 
 func namedCafeIngressEx(name string) *IngressEx {
@@ -737,7 +731,8 @@ func TestUpdateEndpointsContinuesPastFailingResource(t *testing.T) {
 				_, err := cnf.UpdateEndpoints(buildEach(names, namedCafeIngressEx))
 				return err
 			},
-			apiWrites: httpAPIWrites,
+			apiWrites:            httpAPIWrites,
+			apiWritesPerResource: 2, // coffee and tea
 		},
 		{
 			name: "MergeableIngress",
@@ -748,7 +743,8 @@ func TestUpdateEndpointsContinuesPastFailingResource(t *testing.T) {
 				_, err := cnf.UpdateEndpointsMergeableIngress(buildEach(names, namedMergeableCafeIngress))
 				return err
 			},
-			apiWrites: httpAPIWrites,
+			apiWrites:            httpAPIWrites,
+			apiWritesPerResource: 2, // one upstream per minion
 		},
 		{
 			name: "VirtualServer",
@@ -759,7 +755,8 @@ func TestUpdateEndpointsContinuesPastFailingResource(t *testing.T) {
 				_, err := cnf.UpdateEndpointsForVirtualServers(buildEach(names, namedCafeVSEx))
 				return err
 			},
-			apiWrites: httpAPIWrites,
+			apiWrites:            httpAPIWrites,
+			apiWritesPerResource: 1,
 		},
 		{
 			name: "TransportServer",
@@ -769,17 +766,24 @@ func TestUpdateEndpointsContinuesPastFailingResource(t *testing.T) {
 			update: func(cnf *Configurator, names []string) error {
 				return cnf.UpdateEndpointsForTransportServers(buildEach(names, namedDNSTSEx))
 			},
-			apiWrites: func(m *endpointFailureManager) int32 { return m.updateStreamServers.Load() },
+			apiWrites:            func(m *endpointFailureManager) int32 { return m.updateStreamServers.Load() },
+			apiWritesPerResource: 1,
 		},
 	}
 
 	variants := []endpointFailureVariant{
-		{name: "oss/bad first", isPlus: false, order: []string{"bad", "good"}, wantReloads: 1, wantAPI: false},
-		{name: "plus/bad first", isPlus: true, order: []string{"bad", "good"}, wantReloads: 0, wantAPI: true},
-		// The good resource was written before the failure, so deferReload forces a reload.
-		{name: "plus/good first", isPlus: true, order: []string{"good", "bad"}, wantReloads: 1, wantAPI: true},
-		// Nothing was written before either failure, so no reload is forced.
-		{name: "plus/two bad first", isPlus: true, order: []string{"bad", "bad2", "good"}, wantReloads: 0, wantAPI: true},
+		{name: "oss/bad first", order: []string{"bad", "good"}, wantReloads: 1},
+		{name: "oss/bad between two healthy", order: []string{"good", "bad", "good2"}, wantReloads: 1},
+		{name: "oss/all rejected", order: []string{"bad", "bad2"}},
+		{name: "oss/rejected with pending reload", order: []string{"bad"}, pending: true, wantReloads: 1},
+		{name: "oss/unchanged and rejected", order: []string{"good", "bad"}, unchanged: true},
+		{name: "oss/unchanged", order: []string{"good"}, unchanged: true},
+		{name: "plus/bad first", isPlus: true, order: []string{"bad", "good"}},
+		{name: "plus/good first", isPlus: true, order: []string{"good", "bad"}},
+		{name: "plus/bad between two healthy", isPlus: true, order: []string{"good", "bad", "good2"}},
+		{name: "plus/two bad first", isPlus: true, order: []string{"bad", "bad2", "good"}},
+		{name: "plus/all rejected", isPlus: true, order: []string{"bad", "bad2"}},
+		{name: "plus/rejected with pending reload", isPlus: true, order: []string{"bad"}, pending: true, wantReloads: 1},
 	}
 
 	for _, k := range kinds {
@@ -795,28 +799,37 @@ func TestUpdateEndpointsContinuesPastFailingResource(t *testing.T) {
 func checkUpdateEndpointsPastFailure(t *testing.T, k endpointFailureKind, v endpointFailureVariant) {
 	t.Helper()
 
-	badNames := slices.DeleteFunc(slices.Clone(v.order), func(n string) bool { return n == "good" })
+	badNames := slices.DeleteFunc(slices.Clone(v.order), func(n string) bool { return !strings.HasPrefix(n, "bad") })
 	mgr := newEndpointFailureManager(buildEach(badNames, k.configName)...)
+	mgr.unchanged = v.unchanged
 	cnf := createTestConfiguratorWithManager(t, mgr)
 	cnf.isPlus = v.isPlus
+	cnf.reloadDeferred = v.pending
 
 	err := k.update(cnf, v.order)
-	if err == nil {
-		t.Fatal("expected an error naming the failing resources, got nil")
+	if (err != nil) != (len(badNames) > 0) {
+		t.Fatalf("error = %v, want errors for %v", err, badNames)
 	}
 	for _, bad := range badNames {
 		if !strings.Contains(err.Error(), "/"+bad+":") {
 			t.Errorf("error %q does not name failing resource %q", err, bad)
 		}
 	}
-	if good := k.configName("good"); !mgr.wasWritten(good) {
-		t.Errorf("config %q for the healthy resource was not written; written: %v", good, mgr.written)
+	for _, name := range v.order {
+		configName := k.configName(name)
+		if !slices.Contains(badNames, name) && !slices.Contains(mgr.validated, configName) {
+			t.Errorf("config %q for the healthy resource was not processed; validated: %v", configName, mgr.validated)
+		}
 	}
 	if got := mgr.reloads.Load(); got != v.wantReloads {
 		t.Errorf("reloads = %d, want %d", got, v.wantReloads)
 	}
-	if got := k.apiWrites(mgr); (got > 0) != v.wantAPI {
-		t.Errorf("Plus API writes = %d, want any: %t", got, v.wantAPI)
+	var wantAPIWrites int
+	if v.isPlus {
+		wantAPIWrites = (len(v.order) - len(badNames)) * k.apiWritesPerResource
+	}
+	if got := int(k.apiWrites(mgr)); got != wantAPIWrites {
+		t.Errorf("Plus API writes = %d, want %d", got, wantAPIWrites)
 	}
 }
 
@@ -824,7 +837,7 @@ func TestSyncDefaultServerConfigReturnsErrorOnTemplateFailure(t *testing.T) {
 	t.Parallel()
 	cnf := createTestConfiguratorInvalidIngressTemplate(t)
 
-	err := cnf.syncDefaultServerConfig()
+	_, err := cnf.syncDefaultServerConfig()
 	if err == nil {
 		t.Errorf("expected syncDefaultServerConfig to fail when template execution fails")
 	}
@@ -835,7 +848,7 @@ func TestSyncDefaultServerConfigSuppressedByEmptyHostIngress(t *testing.T) {
 	manager := &errorOnDefaultServerCreateManager{FakeManager: nginx.NewFakeManager("/etc/nginx")}
 	cnf := createTestConfiguratorWithManager(t, manager)
 
-	err := cnf.syncDefaultServerConfig()
+	_, err := cnf.syncDefaultServerConfig()
 	if err == nil {
 		t.Fatal("expected syncDefaultServerConfig to fail without an active empty-host ingress")
 	}
@@ -843,7 +856,7 @@ func TestSyncDefaultServerConfigSuppressedByEmptyHostIngress(t *testing.T) {
 	hostlessIngress := createHostlessCafeIngressEx()
 	cnf.ingresses[objectMetaToFileName(&hostlessIngress.Ingress.ObjectMeta)] = &hostlessIngress
 
-	err = cnf.syncDefaultServerConfig()
+	_, err = cnf.syncDefaultServerConfig()
 	if err != nil {
 		t.Fatalf("expected syncDefaultServerConfig to be skipped with an active empty-host ingress: %v", err)
 	}
@@ -857,7 +870,7 @@ func TestSyncDefaultServerConfigDoesNotSetServerZoneLabels(t *testing.T) {
 	cnf.isPrometheusEnabled = true
 	cnf.labelUpdater = newFakeLabelUpdater()
 
-	err := cnf.syncDefaultServerConfig()
+	_, err := cnf.syncDefaultServerConfig()
 	if err != nil {
 		t.Fatalf("syncDefaultServerConfig() returned error: %v", err)
 	}
