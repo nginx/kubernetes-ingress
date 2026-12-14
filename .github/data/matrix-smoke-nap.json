@@ -87,6 +87,51 @@
       "nap_modules": "waf",
       "marker": "agentv3",
       "platforms": "linux/amd64"
+    },
+    {
+      "label": "AP_WAF_V5 1/1",
+      "image": "chisel-ubuntu-plus-nap-v5-agent",
+      "target": "chisel-goreleaser",
+      "type": "plus",
+      "nap_modules": "waf",
+      "marker": "'appprotect_waf_v5 or otel or appprotect_waf_policies_ing_v5'",
+      "platforms": "linux/amd64"
+    },
+    {
+      "label": "AP_WAF_PLM 1/1",
+      "image": "chisel-ubuntu-plus-nap-v5-agent",
+      "target": "chisel-goreleaser",
+      "type": "plus",
+      "nap_modules": "waf",
+      "marker": "appprotect_waf_plm",
+      "platforms": "linux/amd64"
+    },
+    {
+      "label": "AP_DOS 1/3",
+      "image": "chisel-ubuntu-plus-nap-dos",
+      "target": "chisel-goreleaser",
+      "type": "plus",
+      "nap_modules": "dos",
+      "marker": "'dos and not dos_learning and not dos_ingress'",
+      "platforms": "linux/amd64"
+    },
+    {
+      "label": "AP_DOS 2/3",
+      "image": "chisel-ubuntu-plus-nap-dos",
+      "target": "chisel-goreleaser",
+      "type": "plus",
+      "nap_modules": "dos",
+      "marker": "'dos_ingress and not dos_learning'",
+      "platforms": "linux/amd64"
+    },
+    {
+      "label": "AP_DOS 3/3",
+      "image": "chisel-ubuntu-plus-nap-dos",
+      "target": "chisel-goreleaser",
+      "type": "plus",
+      "nap_modules": "dos",
+      "marker": "'dos_learning'",
+      "platforms": "linux/amd64"
     }
   ],
   "k8s": []

@@ -127,7 +127,9 @@ a repo the build never writes to.
    the copy fail.
 4. **Makefile.** Add a local build target and add it to `all-images`.
 5. **Tests data.** Add the image to `tests/data/modules/data.json` so `check_container_packages.py` checks its
-   packages, and to the smoke matrices if it needs e2e coverage.
+   packages, and to the smoke matrices if it needs e2e coverage. Smoke rows name the Dockerfile stage in `image`,
+   and `setup-smoke.yml` derives the tag from it, so a new tag token such as `-chisel` also needs a `contains()`
+   term there.
 6. **Patch matrix.** If the image must be patched weekly, add it to `.github/data/patch-images.json`.
 7. **Docs.** Update the image table above and the `nic-ci-pipelines` and `nic-docker-images` skills.
 
@@ -186,5 +188,7 @@ because existing release branches keep reading it.
   with `contains()`, and the two copies have drifted. For example, the `regression.yml` tag derivation has no
   `-agent` component, so a regression run against an `-agent` image pulls the wrong tag. Migrating them to
   `build_os` / `image` / `tag_suffix` removes the last copies of that logic.
+- The Ubuntu Chisel smoke rows set `target`, which `setup-smoke.yml` builds for fork PRs. `regression.yml` has no
+  `-chisel` tag term, so regression runs can't use the Ubuntu Chisel images yet, and the FIPS ones aren't smoke-tested.
 - `patch-images.json` uses `source_os` as a tag suffix, with `debian` as the sentinel for "no suffix". It is
   a candidate to rename to `tag_suffix` once the smoke and regression matrices are migrated.
