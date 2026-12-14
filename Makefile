@@ -13,8 +13,8 @@ PLUS_REPO					  ?= "pkgs.nginx.com" ## The package repo to install nginx-plus fr
 F5_REPO_USER                  ?= ## The user for the F5 package repository.
 F5_REPO_TOKEN                 ?= ## The token for the F5 package repository.
 F5_REPO_HOST                  ?= ## The host of the F5 package mirror (Artifactory).
-F5_DEBIAN_REPO                ?= debian-remote ## The Artifactory repository mirroring deb.debian.org/debian.
-F5_DEBIAN_SECURITY_REPO       ?= debian-security-remote ## The Artifactory repository mirroring deb.debian.org/debian-security.
+F5_DEBIAN_REPO                ?= nginx-ingress-controller-debian-virtual ## The Artifactory repository mirroring deb.debian.org/debian.
+F5_DEBIAN_SECURITY_REPO       ?= nginx-ingress-controller-debian-security-virtual ## The Artifactory repository mirroring deb.debian.org/debian-security.
 
 # renovate: datasource=docker depName=nginx/nginx
 NGINX_OSS_VERSION             ?= 1.31.0

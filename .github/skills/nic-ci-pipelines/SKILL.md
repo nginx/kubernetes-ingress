@@ -33,6 +33,14 @@ release-prep.yml (dispatchable Stage 1: Creation)
   -> binaries -> generates SBOM (Syft), signs (Cosign), creates tarballs
   -> azure-upload -> uploads signed tarballs to Azure blob storage
 
+release-prep-lts.yml (dispatchable LTS Stage 1: Creation)
+  -> build-artifacts.yml (reusable)
+  -> push-prep-images -> stages images in docker-mgmt-test.nginx.com
+  -> stage-helm-chart -> stages Helm chart in oci://docker-mgmt-test.nginx.com/nginx-ic/lts/helm
+  -> push-f5-registry -> push-f5-registry.yml copies images + chart to vars.F5_RELEASE_REGISTRY (nothing depends on it)
+  -> binaries -> generates SBOM (Syft), signs (Cosign), creates tarballs
+  -> azure-upload -> uploads signed tarballs to Azure blob storage
+
 release-publish.yml (dispatchable Stage 2: Publish)
   -> oss-release.yml (source_registry: docker-mgmt-test.nginx.com)
   -> plus-release.yml (source_registry: docker-mgmt-test.nginx.com)
@@ -87,6 +95,7 @@ Because the stages are decoupled, a transient failure in publishing or external 
 | `release-prep.yml` | Manual dispatch | Stage 1: build artifacts, stage images and Helm chart in test registry (`docker-mgmt-test.nginx.com`), sign binaries, upload tarballs to Azure blob storage |
 | `release-publish.yml` | Manual dispatch | Stage 2: copy staged images to public registries, publish Helm chart, certify UBI images, sync operator, create git tag, upload release assets to GitHub release draft, close milestone, publish GitHub release |
 | `release-prep-lts.yml` | Manual dispatch | LTS Stage 1: build LTS Plus images & binaries, stage in test registry, sign binaries, upload tarballs to Azure blob storage |
+| `push-f5-registry.yml` | Manual dispatch, workflow_call | Copies prepped images (skopeo) and the staged Helm chart from `docker-mgmt-test.nginx.com` to `vars.F5_RELEASE_REGISTRY`. Called by `release-prep-lts.yml` as a non-blocking leaf job; dispatch it directly to retry. Has no `concurrency` block (a callee sharing the caller's group deadlocks) |
 | `release-publish-lts.yml` | Manual dispatch | LTS Stage 2: copy staged LTS Plus images to public registries, publish LTS Helm chart (`nginx-ingress-lts`), create git tag, attach release assets, close milestone, publish GitHub release |
 | `oss-release.yml` | Manual dispatch, workflow_call | Copies OSS images from staging registry to public registries via skopeo (called by `release-publish.yml`) |
 | `plus-release.yml` | Manual dispatch, workflow_call | Copies Plus/NAP images from staging registry to GCR and NGINX Registry via skopeo (called by `release-publish.yml`) |
@@ -177,6 +186,24 @@ The `matrix-images-*.json` rows use `build_os` / `image` / `tag_suffix` and are 
 
 - Secrets are retrieved from Azure Key Vault via `nginx/ci-self-hosted/.github/actions/get-from-vault` using OIDC / Workload Identity -- not stored directly as GitHub repository secrets.
 - Google Cloud authentication uses Workload Identity Federation (`google-github-actions/auth`).
+
+### F5 Registry & Package Mirror Variables
+
+Workflows read repository variables in `nginx/kubernetes-ingress-internal` so the same files run in both repos without branching on `github.repository`:
+
+| Variable | Public | Internal | Used for |
+| --- | --- | --- | --- |
+| `vars.F5_RELEASE_REGISTRY` | -- | set (`<host>/<repo>`) | Push target of `push-f5-registry.yml`; the job fails fast when unset |
+| `vars.F5_REPO_HOST` | -- (**must stay unset**, at repo and org level) | set (bare host, no `/artifactory`) | Switches on every Artifactory step in `build-oss.yml`/`build-plus.yml`/`build-base-images.yml`: Vault credentials, F5 registry login, `f5-repo-*` build secrets, leak check. Unset means the public package repos |
+| `vars.F5_REPOS` | -- | `remote` or `virtual` | Mirror set used by PR, merge-group, scheduled and release builds, and by manual runs left on the `variable` default; unset means `remote` |
+| `vars.F5_REMOTE_DEBIAN_REPO`, `vars.F5_REMOTE_DEBIAN_SECURITY_REPO`, `vars.F5_VIRTUAL_DEBIAN_REPO`, `vars.F5_VIRTUAL_DEBIAN_SECURITY_REPO` | -- | set | Artifactory Debian repo names (LTS builds Debian Plus only). They feed the `F5_DEBIAN_REPO` and `F5_DEBIAN_SECURITY_REPO` build args. A missing one fails authenticated builds with `F5_<OS>_REPO must be set` |
+
+**F5 mirror selection** (`remote` vs `virtual` repos):
+
+- `ci.yml`, `build-base-images.yml` and `release-prep-lts.yml` have an `f5_repos` dispatch input (`variable` default, `remote`, `virtual`). `variable` defers to `vars.F5_REPOS`; `remote`/`virtual` override it for one run, e.g. testing virtual repos without touching the variable other PRs use. Callers resolve it as `inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS` (empty on non-dispatch events, so the variable wins). Set `force: true` as well, or cached base images skip the Dockerfile. In `build-base-images.yml` use `push_images: false` when testing, or the run overwrites the shared base-image tags.
+- Build args use `(inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN*_REPO || vars.F5_REMOTE_DEBIAN*_REPO`. The `|| vars.F5_REPOS` is required: `build-artifacts.yml` always passes `f5-repos` on, even as `""`, and a called workflow's `default` only applies when the caller omits the input, so a default alone never sees the variable. Keep `build-oss.yml` and `build-plus.yml` identical.
+- **Public repo and fork PRs never use Artifactory**: every step is gated on `vars.F5_REPO_HOST != ''` (and `inputs.authenticated`), and `f5-repo.sh` exits early without a token. Never set `F5_REPO_HOST` where the public repo can read it.
+- Changing the mirror names or `F5_REPOS` affects every open PR, because variables are shared across branches. A branch that predates the `f5-repo.sh` key handling fails on virtual Debian repos until it rebases.
 
 ### Version Source of Truth
 
