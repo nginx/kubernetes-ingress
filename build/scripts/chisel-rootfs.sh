@@ -1,10 +1,11 @@
 #!/bin/bash
-# Builds the root filesystem of the Ubuntu Chisel NIC image (target "chisel" in build/Dockerfile).
+# Builds the root filesystem of the Ubuntu Chisel NIC images (the chisel-rootfs-* stages in build/Dockerfile).
 #
-#   chisel-rootfs.sh SRC RELEASE OUT
+#   chisel-rootfs.sh SRC RELEASES OUT
 #
 #   SRC      root of an Ubuntu stage where NGINX, its modules, Agent, App Protect and NIC are installed and set up
-#   RELEASE  chisel-releases directory for SRC's Ubuntu release
+#   RELEASES directory with a chisel-releases checkout per Ubuntu release, named ubuntu-<VERSION_ID>; the one for SRC's
+#            Ubuntu release is used (RELEASE below)
 #   OUT      directory that receives the root filesystem; the Dockerfile copies it into an empty image
 #
 # Ubuntu content comes from Chisel slices: BASE_SLICES, plus the "libs" slice of every Ubuntu package whose libraries
@@ -31,9 +32,9 @@
 
 set -euo pipefail
 
-usage="usage: ARCH=<arch> chisel-rootfs.sh SRC RELEASE OUT"
+usage="usage: ARCH=<arch> chisel-rootfs.sh SRC RELEASES OUT"
 SRC=$(realpath "${1:?${usage}}")
-RELEASE=$(realpath "${2:?${usage}}")
+RELEASES=$(realpath "${2:?${usage}}")
 OUT=${3:?${usage}}
 ARCH=${ARCH:?${usage}}
 ALLOW_SHELL=${ALLOW_SHELL:-0}
@@ -47,6 +48,13 @@ fi
 ADMIN=${SRC}/var/lib/dpkg
 dq() { dpkg-query --admindir="${ADMIN}" "$@"; }
 log() { echo "chisel-rootfs: $*"; }
+
+VERSION_ID=$(sed -n 's/^VERSION_ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "${SRC}/usr/lib/os-release")
+RELEASE=${RELEASES}/ubuntu-${VERSION_ID}
+if [[ -z ${VERSION_ID} || ! -f ${RELEASE}/chisel.yaml ]]; then
+    log "no chisel-releases checkout for Ubuntu ${VERSION_ID:-?} in ${RELEASES}" >&2
+    exit 1
+fi
 
 # Paths created by common.sh, agent.sh, nap-waf.sh, nap-dos.sh and package maintainer scripts, copied with their contents.
 EXTRA_PATHS=(/nginx-ingress /etc/nginx /var/cache/nginx /var/lib/nginx /var/log/nginx /etc/nginx-agent
@@ -317,7 +325,7 @@ if [[ ${ALLOW_SHELL} != 1 ]]; then
     done < <(find "${OUT}" -path '*bin/*' \( -name sh -o -name bash -o -name dash -o -name ash -o -name rbash -o -name busybox -o -name static-sh \) -print0)
 fi
 
-log "cut ${#SLICES[@]} slices: ${SLICES[*]}"
+log "Ubuntu ${VERSION_ID}: cut ${#SLICES[@]} slices: ${SLICES[*]}"
 log "copied ${#NGINX_PKGS[@]} NGINX packages: ${NGINX_PKGS[*]}"
 log "copied ${#COPIED[@]} Ubuntu packages that have no libs slice: ${COPIED[*]:-none}"
 log "wrote status.d entries for ${CUT_PKGS} packages from Chisel's manifest"

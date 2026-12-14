@@ -394,26 +394,24 @@ debian-image-nap-dos-plus-agent: build ## Create Docker image for Ingress Contro
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 ###### NIC on Ubuntu Chisel ######
-# The image has no base: Canonical's Chisel cuts Ubuntu slices, and NGINX's packages come from apt. It has no shell. Uses the binary from `make build`.
-CHISEL_DOCKER_CMD = docker build --platform linux/$(strip $(ARCH)) $(strip $(DOCKER_BUILD_OPTIONS)) --target chisel -f build/Dockerfile -t $(BUILD_IMAGE) .
-# App Protect DoS has no Ubuntu 26.04 packages, so its image uses 24.04
-CHISEL_UBUNTU_2404 = --build-arg CHISEL_UBUNTU_IMAGE=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 \
-	--build-arg CHISEL_RELEASES_REF=c4cf1e9df3801c8df1e5714f386a599e0e50cb20
+# The image has no base: Canonical's Chisel cuts Ubuntu slices, and NGINX's packages come from apt. It has no shell.
+# TARGET selects the build of NIC as for the other images: local, container or goreleaser (the chisel-$(TARGET) stage).
+CHISEL_DOCKER_CMD = docker build --platform linux/$(strip $(ARCH)) $(strip $(DOCKER_BUILD_OPTIONS)) --target chisel-$(strip $(TARGET)) -f build/Dockerfile -t $(BUILD_IMAGE) .
 
 .PHONY: chisel-image
 chisel-image: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX)
-	$(CHISEL_DOCKER_CMD) $(OSS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu \
+	$(CHISEL_DOCKER_CMD) $(OSS_ARGS) --build-arg BUILD_OS=chisel-ubuntu \
 		--build-arg OSS_PACKAGE_REPO=$(OSS_REPO) \
 		--build-arg NGINX_OSS_VERSION=$(NGINX_OSS_VERSION) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 .PHONY: chisel-image-plus
 chisel-image-plus: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX Plus)
-	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=chisel-ubuntu-plus --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 .PHONY: chisel-image-nap-v5-plus-agent
 chisel-image-nap-v5-plus-agent: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX Plus, NGINX App Protect WAFv5 and Agent v3)
-	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu-plus-nap-v5-agent \
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=chisel-ubuntu-plus-nap-v5-agent \
 		--build-arg WAF_PACKAGE_REPO=$(WAF_REPO) \
 		--build-arg NAP_WAF_VERSION=$(NAP_WAF_VERSION) \
 		--build-arg NAP_WAF_PLUGIN_VERSION=$(NAP_WAF_PLUGIN_VERSION) \
@@ -421,17 +419,17 @@ chisel-image-nap-v5-plus-agent: build ## Create Docker image for Ingress Control
 
 .PHONY: chisel-image-dos-plus
 chisel-image-dos-plus: build ## Create Docker image for Ingress Controller (Ubuntu 24.04 Chisel with NGINX Plus, NGINX App Protect DoS and Agent v3)
-	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) $(CHISEL_UBUNTU_2404) --build-arg CHISEL_OS=chisel-ubuntu-plus-nap-dos \
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=chisel-ubuntu-plus-nap-dos \
 		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 .PHONY: chisel-image-plus-fips
 chisel-image-plus-fips: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX Plus and FIPS)
-	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu-plus-fips --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=chisel-ubuntu-plus-fips --build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
 .PHONY: chisel-image-nap-v5-plus-fips-agent
 chisel-image-nap-v5-plus-fips-agent: build ## Create Docker image for Ingress Controller (Ubuntu Chisel with NGINX Plus, NGINX App Protect WAFv5, FIPS and Agent v3)
-	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg CHISEL_OS=chisel-ubuntu-plus-nap-v5-fips-agent \
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=chisel-ubuntu-plus-nap-v5-fips-agent \
 		--build-arg WAF_PACKAGE_REPO=$(WAF_REPO) \
 		--build-arg NAP_WAF_VERSION=$(NAP_WAF_VERSION) \
 		--build-arg NAP_WAF_PLUGIN_VERSION=$(NAP_WAF_PLUGIN_VERSION) \
@@ -439,7 +437,7 @@ chisel-image-nap-v5-plus-fips-agent: build ## Create Docker image for Ingress Co
 
 .PHONY: chisel-image-dos-plus-fips
 chisel-image-dos-plus-fips: build ## Create Docker image for Ingress Controller (Ubuntu 24.04 Chisel with NGINX Plus, NGINX App Protect DoS, FIPS and Agent v3)
-	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) $(CHISEL_UBUNTU_2404) --build-arg CHISEL_OS=chisel-ubuntu-plus-nap-dos-fips \
+	$(CHISEL_DOCKER_CMD) $(PLUS_ARGS) --build-arg BUILD_OS=chisel-ubuntu-plus-nap-dos-fips \
 		--build-arg DOS_PACKAGE_REPO=$(DOS_REPO) \
 		--build-arg AGENT_V3_VERSION=$(AGENT_V3_VERSION)
 
@@ -531,7 +529,7 @@ ubi10-dependency-image-local: ## Build UBI10 dependency image locally (no push).
 .PHONY: all-images ## Create all the Docker images for Ingress Controller
 all-images:
 	docker builder prune -af; \
-	images="alpine-image alpine-image-nap-plus-fips alpine-image-nap-plus-fips-agent alpine-image-nap-v5-plus-fips alpine-image-nap-v5-plus-fips-agent alpine-image-plus alpine-image-plus-fips debian-image debian-image-dos-plus debian-image-nap-dos-plus debian-image-nap-dos-plus-agent debian-image-nap-plus debian-image-nap-plus-agent debian-image-nap-v5-plus debian-image-nap-v5-plus-agent debian-image-plus ubi-image ubi-image-dos-plus ubi-image-nap-dos-plus ubi-image-nap-dos-plus-agent ubi-image-nap-plus ubi-image-nap-plus-agent ubi-image-nap-v5-plus ubi-image-nap-v5-plus-agent ubi-image-plus"; \
+	images="alpine-image alpine-image-nap-plus-fips alpine-image-nap-plus-fips-agent alpine-image-nap-v5-plus-fips alpine-image-nap-v5-plus-fips-agent alpine-image-plus alpine-image-plus-fips chisel-image chisel-image-dos-plus chisel-image-dos-plus-fips chisel-image-nap-v5-plus-agent chisel-image-nap-v5-plus-fips-agent chisel-image-plus chisel-image-plus-fips debian-image debian-image-dos-plus debian-image-nap-dos-plus debian-image-nap-dos-plus-agent debian-image-nap-plus debian-image-nap-plus-agent debian-image-nap-v5-plus debian-image-nap-v5-plus-agent debian-image-plus ubi-image ubi-image-dos-plus ubi-image-nap-dos-plus ubi-image-nap-dos-plus-agent ubi-image-nap-plus ubi-image-nap-plus-agent ubi-image-nap-v5-plus ubi-image-nap-v5-plus-agent ubi-image-plus"; \
 	for img in $$images; do \
 		TAG="$(strip $(TAG))-$$img" make $$img; \
 	done

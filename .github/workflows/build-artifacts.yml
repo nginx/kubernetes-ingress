@@ -267,6 +267,7 @@ jobs:
       build-os: ${{ matrix.build_os }}
       image: ${{ matrix.image }}
       tag-suffix: ${{ matrix.tag_suffix }}
+      target: ${{ matrix.target }}
       go-md5: ${{ inputs.go-md5 }}
       base-image-md5: ${{ inputs.docker-md5 }}
       authenticated: ${{ inputs.authenticated }}
