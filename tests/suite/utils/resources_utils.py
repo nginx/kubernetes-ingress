@@ -5,6 +5,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import time
 import uuid
 from unittest import mock
@@ -1056,6 +1057,31 @@ def get_ic_file_contents(v1: CoreV1Api, file_path, pod_name, pod_namespace, prin
     """
     reader = ensure_file_reader(v1, pod_name, pod_namespace)
     return get_file_contents(v1, f"/proc/1/root{file_path}", pod_name, pod_namespace, print_log, reader)
+
+
+def copy_file_to_ic(v1: CoreV1Api, src_path, dest_path, pod_name, pod_namespace) -> None:
+    """
+    Copy a local file into the Ingress Controller container. The image doesn't need tar.
+
+    kubectl cp runs tar in the container it copies to, so the file goes through the file reader,
+    which writes it into the Ingress Controller container through /proc/1/root.
+    The reader runs as root, so the copy is made readable by all.
+
+    :param v1: CoreV1Api
+    :param src_path: path of the local file
+    :param dest_path: absolute path for the file in the Ingress Controller container
+    :param pod_name: pod name
+    :param pod_namespace: pod namespace
+    """
+    reader = ensure_file_reader(v1, pod_name, pod_namespace)
+    target = f"/proc/1/root{dest_path}"
+    for command in (
+        ["kubectl", "cp", src_path, f"{pod_namespace}/{pod_name}:{target}", "-c", reader],
+        ["kubectl", "exec", "-n", pod_namespace, pod_name, "-c", reader, "--", "chmod", "0644", target],
+    ):
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            raise RuntimeError(f"kubectl {command[1]} failed: {result.stderr}")
 
 
 def nginx_reload(v1: CoreV1Api, pod_name, pod_namespace) -> str:
