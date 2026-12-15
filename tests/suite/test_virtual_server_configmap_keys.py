@@ -4,6 +4,7 @@ import time
 
 import pytest
 from settings import DEPLOYMENTS, TEST_DATA
+from suite.utils.custom_assertions import assert_event_and_get_count, wait_for_event_count_increases
 from suite.utils.resources_utils import (
     IC_SELECTOR,
     create_secret_from_yaml,
@@ -564,25 +565,26 @@ class TestVirtualServerConfigMapWithTls:
         configmap_namespace = ingress_controller_prerequisites.config_map["metadata"]["namespace"]
         secret_path = f"{TEST_DATA}/virtual-server-tls/tls-secret.yaml"
         secret_name = get_name_from_yaml(secret_path)
+        updated_ok_text = f"ConfigMap {configmap_namespace}/{configmap_name} updated without error"
+        updated_err_text = (
+            f"ConfigMap {configmap_namespace}/{configmap_name} updated with errors. Ignoring invalid values"
+        )
 
         create_secret_from_yaml(kube_apis.v1, virtual_server_setup.namespace, secret_path)
         try:
             print("Step 1: update ConfigMap with valid ssl-ecdh-curve, ssl-conf-command, and proxy-ssl-conf-command")
+            initial_ok_count = assert_event_and_get_count(
+                updated_ok_text, get_events(kube_apis.v1, configmap_namespace)
+            )
             replace_configmap_from_yaml(
                 kube_apis.v1,
                 configmap_name,
                 configmap_namespace,
                 f"{TEST_DATA}/virtual-server-configmap-keys/configmap-ssl-conf-keys.yaml",
             )
-            main_config = ""
-            for _ in range(30):
-                main_config = get_nginx_template_conf(
-                    kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name
-                )
-                if "ssl_ecdh_curve X25519MLKEM768:P-384;" in main_config:
-                    break
-                time.sleep(1)
+            wait_for_event_count_increases(kube_apis, updated_ok_text, initial_ok_count, configmap_namespace)
 
+            main_config = get_nginx_template_conf(kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name)
             http_block, stream_block = main_config.split("\nstream {", 1)
             assert "ssl_ecdh_curve X25519MLKEM768:P-384;" in http_block
             assert "ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;" in http_block
@@ -602,12 +604,22 @@ class TestVirtualServerConfigMapWithTls:
             assert negotiated == "TLS_AES_256_GCM_SHA384"
 
             print("Step 2: update ConfigMap with invalid SSL keys and verify warning events without reload failure")
+            before_err_events = get_events(kube_apis.v1, configmap_namespace)
+            initial_err_count = next(
+                (e.count for e in reversed(before_err_events) if updated_err_text in e.message),
+                0,
+            )
             replace_configmap_from_yaml(
                 kube_apis.v1,
                 configmap_name,
                 configmap_namespace,
                 f"{TEST_DATA}/virtual-server-configmap-keys/configmap-ssl-conf-keys-invalid.yaml",
             )
+            if initial_err_count > 0:
+                wait_for_event_count_increases(kube_apis, updated_err_text, initial_err_count, configmap_namespace)
+            else:
+                assert wait_for_event(kube_apis.v1, updated_err_text, configmap_namespace)
+
             expected_warnings = [
                 "invalid value for 'ssl-ecdh-curve'",
                 "ignoring all ssl-conf-command entries",
@@ -620,15 +632,9 @@ class TestVirtualServerConfigMapWithTls:
             for msg in expected_warnings:
                 assert_event(events, "Warning", "InvalidValue", msg)
 
-            invalid_main_config = ""
-            for _ in range(30):
-                invalid_main_config = get_nginx_template_conf(
-                    kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name
-                )
-                if "ssl_ecdh_curve" not in invalid_main_config:
-                    break
-                time.sleep(1)
-
+            invalid_main_config = get_nginx_template_conf(
+                kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name
+            )
             assert "ssl_ecdh_curve" not in invalid_main_config
             assert "ssl_conf_command" not in invalid_main_config
             assert "proxy_ssl_conf_command" not in invalid_main_config
