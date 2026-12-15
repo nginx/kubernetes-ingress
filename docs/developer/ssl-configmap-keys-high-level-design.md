@@ -159,8 +159,8 @@ base OS images.
   preference tuples of `:`-separated group entries with optional OpenSSL 3.5
   `?` (ignore if unsupported) and `*` (send key share) prefixes (at most one
   each per entry; at most four `*`-prefixed entries in the entire list; no empty
-  segments or leading/trailing separators). Group names are
-  case-insensitive.
+  segments or leading/trailing separators). Group names and standalone `auto`
+  are matched case-sensitively.
 - **Allowed group names:**
   - **ML-KEM PQC & hybrid:** `MLKEM512`, `MLKEM768`, `MLKEM1024`,
     `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`
@@ -171,21 +171,21 @@ base OS images.
 #### OpenSSL Commands (`ssl-conf-command`, `proxy-ssl-conf-command`)
 
 Each non-empty line must be `<name> <value>` separated by ASCII space or tab
-with no whitespace in `<value>`. Command names are matched case-insensitively.
-Only the commands listed below are accepted; any other OpenSSL command
-(including all file/directory/store commands such as `Certificate`,
-`PrivateKey`, `ChainCA*`, `VerifyCA*`, `RequestCA*`, `ClientCA*`,
-`DHParameters`, and `CipherString`) is rejected with a ConfigMap `Warning`
-event and ignored. Additional OpenSSL commands can be added additively later
-without changing the ConfigMap schema.
+with no whitespace in `<value>`. Command names and values are matched
+case-sensitively. Only the commands listed below are accepted; any other
+OpenSSL command (including all file/directory/store commands such as
+`Certificate`, `PrivateKey`, `ChainCA*`, `VerifyCA*`, `RequestCA*`,
+`ClientCA*`, `DHParameters`, and `CipherString`) is rejected with a ConfigMap
+`Warning` event and ignored. Additional OpenSSL commands can be added
+additively later without changing the ConfigMap schema.
 
-| Command | Allowed In | Allowed Values | Value Case-Sensitive? |
-| --- | --- | --- | --- |
-| `Ciphersuites` | `ssl-conf-command`, `proxy-ssl-conf-command` | Colon-separated: `TLS_AES_256_GCM_SHA384`, `TLS_AES_128_GCM_SHA256`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_CCM_SHA256`, `TLS_AES_128_CCM_8_SHA256` | No |
-| `Groups`, `Curves` | `ssl-conf-command`, `proxy-ssl-conf-command` | Allowed TLS group list above (excluding `auto`) | No |
-| `MinProtocol`, `MaxProtocol` | `ssl-conf-command`, `proxy-ssl-conf-command` | `None`, `TLSv1`, `TLSv1.1`, `TLSv1.2`, `TLSv1.3` | **Yes** |
-| `SignatureAlgorithms` | `ssl-conf-command`, `proxy-ssl-conf-command` | Colon-separated: `ECDSA+SHA256`, `ECDSA+SHA384`, `ECDSA+SHA512`, `RSA-PSS+SHA256`, `RSA-PSS+SHA384`, `RSA-PSS+SHA512`, `RSA+SHA256`, `RSA+SHA384`, `RSA+SHA512`, `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `ecdsa_secp521r1_sha512`, `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384`, `rsa_pss_rsae_sha512`, `rsa_pss_pss_sha256`, `rsa_pss_pss_sha384`, `rsa_pss_pss_sha512`, `rsa_pkcs1_sha256`, `rsa_pkcs1_sha384`, `rsa_pkcs1_sha512` | No |
-| `ClientSignatureAlgorithms` | `ssl-conf-command` | Same as `SignatureAlgorithms` above | No |
+| Command | Allowed In | Allowed Values |
+| --- | --- | --- |
+| `Ciphersuites` | `ssl-conf-command`, `proxy-ssl-conf-command` | Colon-separated: `TLS_AES_256_GCM_SHA384`, `TLS_AES_128_GCM_SHA256`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_CCM_SHA256`, `TLS_AES_128_CCM_8_SHA256` |
+| `Groups`, `Curves` | `ssl-conf-command`, `proxy-ssl-conf-command` | Allowed TLS group list above (excluding `auto`) |
+| `MinProtocol`, `MaxProtocol` | `ssl-conf-command`, `proxy-ssl-conf-command` | `None`, `TLSv1`, `TLSv1.1`, `TLSv1.2`, `TLSv1.3` |
+| `SignatureAlgorithms` | `ssl-conf-command`, `proxy-ssl-conf-command` | Colon-separated: `ECDSA+SHA256`, `ECDSA+SHA384`, `ECDSA+SHA512`, `RSA-PSS+SHA256`, `RSA-PSS+SHA384`, `RSA-PSS+SHA512`, `RSA+SHA256`, `RSA+SHA384`, `RSA+SHA512`, `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `ecdsa_secp521r1_sha512`, `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384`, `rsa_pss_rsae_sha512`, `rsa_pss_pss_sha256`, `rsa_pss_pss_sha384`, `rsa_pss_pss_sha512`, `rsa_pkcs1_sha256`, `rsa_pkcs1_sha384`, `rsa_pkcs1_sha512` |
+| `ClientSignatureAlgorithms` | `ssl-conf-command` | Same as `SignatureAlgorithms` above |
 
 ### Validation, Warnings, and Snippets
 
@@ -239,10 +239,11 @@ FIPS provider) run OpenSSL 3.5 with ML-KEM support (`MLKEM512`/`768`/`1024`,
 - Unknown groups (`X25519MLKEM768:NotAGroup`), malformed separators (`::`,
   `//`, `auto:MLKEM1024`), unknown or unsupported commands (`Ciphersuite`,
   `Certificate`, `CipherString`, `ClientSignatureAlgorithms` in
-  `proxy-ssl-conf-command`), bad values (`TLS_AES_256_GCM_SHA256`,
-  `MinProtocol tlsv1.3`), empty values, carriage returns, non-ASCII spaces
-  (U+00A0), and all NGINX directive delimiters are rejected with a ConfigMap
-  `Warning` event and never written to `nginx.conf`.
+  `proxy-ssl-conf-command`), bad or wrong-case values (`TLS_AES_256_GCM_SHA256`,
+  `MinProtocol tlsv1.3`, `SignatureAlgorithms ECDSA+Sha256`), empty values,
+  carriage returns, non-ASCII spaces (U+00A0), and all NGINX directive
+  delimiters are rejected with a ConfigMap `Warning` event and never written to
+  `nginx.conf`.
 - All three keys pass ConfigMap injection tests for both OSS and Plus.
 - Telemetry reports the three key names when present in the main ConfigMap.
 
@@ -344,8 +345,9 @@ Changes are applied layer by layer in order:
 Definition of Done gates before completion:
 
 - **Unit and negative tests:** Valid inputs, typos, malformed separators,
-  disallowed commands, case-sensitivity (`MinProtocol`/`MaxProtocol` strict vs.
-  case-insensitive command/option/group names), non-ASCII whitespace, and
+  disallowed commands, strict case-sensitivity across all command names, groups,
+  and values (including `MinProtocol tlsv1.3` and
+  `SignatureAlgorithms ECDSA+Sha256`), non-ASCII whitespace, and
   escaping-contract assertions all pass.
 - **Injection tests:** ConfigMap injection suite passes for all three keys
   across OSS and Plus.
