@@ -147,6 +147,15 @@ http {
     {{- if .SSLDHParam}}
     ssl_dhparam {{.SSLDHParam}};
     {{- end}}
+    {{- if .SSLECDHCurve}}
+    ssl_ecdh_curve {{.SSLECDHCurve}};
+    {{- end}}
+    {{- range $cmd := .SSLConfCommands}}
+    ssl_conf_command {{$cmd.Name}} {{$cmd.Value}};
+    {{- end}}
+    {{- range $cmd := .ProxySSLConfCommands}}
+    proxy_ssl_conf_command {{$cmd.Name}} {{$cmd.Value}};
+    {{- end}}
 
     {{- if .MainOtelLoadModule }}
     otel_exporter {
@@ -236,6 +245,12 @@ stream {
         default "{{ .StaticSSLPath }}";
     }
     {{- end }}
+    {{- if .SSLECDHCurve}}
+    ssl_ecdh_curve {{.SSLECDHCurve}};
+    {{- end}}
+    {{- range $cmd := .SSLConfCommands}}
+    ssl_conf_command {{$cmd.Name}} {{$cmd.Value}};
+    {{- end}}
 
     {{- if .TLSPassthrough}}
     map $ssl_preread_server_name $dest_internal_passthrough  {

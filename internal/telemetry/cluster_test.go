@@ -619,6 +619,26 @@ func TestConfigMapKeys(t *testing.T) {
 			},
 			want: []string{"proxy-buffering", "zone-sync"},
 		},
+		{
+			name: "ConfigMap With SSL keys",
+			config: telemetry.CollectorConfig{
+				K8sClientReader: newTestClientset(
+					&apiCoreV1.ConfigMap{
+						ObjectMeta: metaV1.ObjectMeta{
+							Name:      "nginx-ingress",
+							Namespace: "nginx-ingress",
+						},
+						Data: map[string]string{
+							"ssl-ecdh-curve":         "MLKEM1024",
+							"ssl-conf-command":       "Ciphersuites TLS_AES_256_GCM_SHA384",
+							"proxy-ssl-conf-command": "Groups MLKEM1024",
+						},
+					},
+				),
+				MainConfigMapName: "nginx-ingress/nginx-ingress",
+			},
+			want: []string{"ssl-ecdh-curve", "ssl-conf-command", "proxy-ssl-conf-command"},
+		},
 	}
 
 	for _, tc := range testCases {

@@ -340,6 +340,13 @@ type MGMTConfig struct {
 	ProxyPass            string
 }
 
+// SSLConfCommand describes a validated OpenSSL SSL_CONF_cmd directive
+// (ssl_conf_command or proxy_ssl_conf_command).
+type SSLConfCommand struct {
+	Name  string
+	Value string
+}
+
 // MainConfig describe the main NGINX configuration file.
 type MainConfig struct {
 	AccessLog                          string
@@ -377,9 +384,12 @@ type MainConfig struct {
 	MapHashMaxSize                     string
 	ClientBodyBufferSize               string
 	SSLCiphers                         string
+	SSLConfCommands                    []SSLConfCommand
 	SSLDHParam                         string
+	SSLECDHCurve                       string
 	SSLPreferServerCiphers             bool
 	SSLProtocols                       string
+	ProxySSLConfCommands               []SSLConfCommand
 	StreamLogFormat                    []string
 	StreamLogFormatEscaping            string
 	StreamSnippets                     []string
