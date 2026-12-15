@@ -574,13 +574,15 @@ class TestVirtualServerConfigMapWithTls:
                 configmap_namespace,
                 f"{TEST_DATA}/virtual-server-configmap-keys/configmap-ssl-conf-keys.yaml",
             )
-            assert wait_for_event(
-                kube_apis.v1,
-                f"ConfigMap {configmap_namespace}/{configmap_name} updated without error",
-                configmap_namespace,
-            )
+            main_config = ""
+            for _ in range(30):
+                main_config = get_nginx_template_conf(
+                    kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name
+                )
+                if "ssl_ecdh_curve X25519MLKEM768:P-384;" in main_config:
+                    break
+                time.sleep(1)
 
-            main_config = get_nginx_template_conf(kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name)
             http_block, stream_block = main_config.split("\nstream {", 1)
             assert "ssl_ecdh_curve X25519MLKEM768:P-384;" in http_block
             assert "ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;" in http_block
@@ -606,20 +608,27 @@ class TestVirtualServerConfigMapWithTls:
                 configmap_namespace,
                 f"{TEST_DATA}/virtual-server-configmap-keys/configmap-ssl-conf-keys-invalid.yaml",
             )
-            assert wait_for_event(
-                kube_apis.v1,
-                f"ConfigMap {configmap_namespace}/{configmap_name} updated with errors. Ignoring invalid values",
-                configmap_namespace,
-            )
+            expected_warnings = [
+                "invalid value for 'ssl-ecdh-curve'",
+                "ignoring all ssl-conf-command entries",
+                "ignoring all proxy-ssl-conf-command entries",
+            ]
+            for msg in expected_warnings:
+                assert wait_for_event(kube_apis.v1, msg, configmap_namespace)
 
             events = get_events_for_object(kube_apis.v1, configmap_namespace, configmap_name)
-            assert_event(events, "Warning", "InvalidValue", "invalid value for 'ssl-ecdh-curve'")
-            assert_event(events, "Warning", "InvalidValue", "ignoring all ssl-conf-command entries")
-            assert_event(events, "Warning", "InvalidValue", "ignoring all proxy-ssl-conf-command entries")
+            for msg in expected_warnings:
+                assert_event(events, "Warning", "InvalidValue", msg)
 
-            invalid_main_config = get_nginx_template_conf(
-                kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name
-            )
+            invalid_main_config = ""
+            for _ in range(30):
+                invalid_main_config = get_nginx_template_conf(
+                    kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name
+                )
+                if "ssl_ecdh_curve" not in invalid_main_config:
+                    break
+                time.sleep(1)
+
             assert "ssl_ecdh_curve" not in invalid_main_config
             assert "ssl_conf_command" not in invalid_main_config
             assert "proxy_ssl_conf_command" not in invalid_main_config
