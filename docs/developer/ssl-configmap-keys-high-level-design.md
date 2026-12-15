@@ -182,8 +182,8 @@ additively later without changing the ConfigMap schema.
 | Command | Allowed In | Allowed Values |
 | --- | --- | --- |
 | `Ciphersuites` | `ssl-conf-command`, `proxy-ssl-conf-command` | Colon-separated: `TLS_AES_256_GCM_SHA384`, `TLS_AES_128_GCM_SHA256`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_CCM_SHA256`, `TLS_AES_128_CCM_8_SHA256` |
-| `Groups`, `Curves` | `ssl-conf-command`, `proxy-ssl-conf-command` | Allowed TLS group list above (excluding `auto`) |
-| `MinProtocol`, `MaxProtocol` | `ssl-conf-command`, `proxy-ssl-conf-command` | `None`, `TLSv1`, `TLSv1.1`, `TLSv1.2`, `TLSv1.3` |
+| `Groups`, `Curves` | `proxy-ssl-conf-command` | Allowed TLS group list above (excluding `auto`) |
+| `MinProtocol`, `MaxProtocol` | `proxy-ssl-conf-command` | `None`, `TLSv1`, `TLSv1.1`, `TLSv1.2`, `TLSv1.3` |
 | `SignatureAlgorithms` | `ssl-conf-command`, `proxy-ssl-conf-command` | Colon-separated: `ECDSA+SHA256`, `ECDSA+SHA384`, `ECDSA+SHA512`, `RSA-PSS+SHA256`, `RSA-PSS+SHA384`, `RSA-PSS+SHA512`, `RSA+SHA256`, `RSA+SHA384`, `RSA+SHA512`, `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `ecdsa_secp521r1_sha512`, `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384`, `rsa_pss_rsae_sha512`, `rsa_pss_pss_sha256`, `rsa_pss_pss_sha384`, `rsa_pss_pss_sha512`, `rsa_pkcs1_sha256`, `rsa_pkcs1_sha384`, `rsa_pkcs1_sha512` |
 | `ClientSignatureAlgorithms` | `ssl-conf-command` | Same as `SignatureAlgorithms` above |
 
@@ -206,6 +206,13 @@ additively later without changing the ConfigMap schema.
   replaces the ConfigMap `ssl-conf-command` entries for that `server` block
   (same for `proxy_ssl_conf_command` in `server-snippets` /
   `location-snippets`).
+- **OIDC and JWT upstream impact:** `proxy-ssl-conf-command` applies at the
+  `http` level and is inherited by all `proxy_pass` locations without their own
+  override, including internal OIDC IdP and JWT JWKS locations. Restricting
+  upstream groups or cipher suites (for example, pure `Groups MLKEM1024`) will
+  break OIDC and JWT handshakes if the IdP does not support them; include a
+  classical fallback group (such as `MLKEM1024:P-384`) when targeting mixed
+  upstreams or IdPs.
 
 ### Cross-OS and FIPS Compatibility
 
@@ -334,9 +341,11 @@ Changes are applied layer by layer in order:
    behavior on invalid values without reload failure (restoring `nginx-config`
    on teardown).
 7. **ConfigMap reference documentation** — Document the three new keys, note
-   that `ssl-ciphers` applies only to TLS 1.2 and earlier, and note NGINX's
+   that `ssl-ciphers` applies only to TLS 1.2 and earlier, note NGINX's
    replacement inheritance behavior for `ssl_conf_command` and
-   `proxy_ssl_conf_command`.
+   `proxy_ssl_conf_command`, and warn that `proxy-ssl-conf-command` applies
+   globally to `http` `proxy_pass` locations and can break OIDC and JWT if the
+   IdP does not support the configured groups or cipher suites.
 8. **Regenerate and verify** — Regenerate snapshots and run all test and lint
    gates.
 
