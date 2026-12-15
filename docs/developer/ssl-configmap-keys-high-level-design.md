@@ -16,7 +16,8 @@ preference (`ssl-prefer-server-ciphers`), and Diffie-Hellman parameters
 Operators who need post-quantum or CNSA 2.0 key exchange groups (`MLKEM1024`,
 `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`), TLS 1.3 cipher suite restrictions
 (`Ciphersuites TLS_AES_256_GCM_SHA384`), or OpenSSL tuning for upstream HTTPS
-connections currently have to enable snippets (`-enable-snippets`). Snippets
+connections currently have to use ConfigMap `http-snippets` / `stream-snippets`
+or resource-level snippets (only the latter require `-enable-snippets`). Snippets
 bypass validation, so a typo fails `nginx -t` and puts NGINX into a reload
 error.
 
@@ -157,7 +158,8 @@ base OS images.
 - **Grammar:** Standalone `auto` (`ssl-ecdh-curve` only), or `/`-separated
   preference tuples of `:`-separated group entries with optional OpenSSL 3.5
   `?` (ignore if unsupported) and `*` (send key share) prefixes (at most one
-  each; no empty segments or leading/trailing separators). Group names are
+  each per entry; at most four `*`-prefixed entries in the entire list; no empty
+  segments or leading/trailing separators). Group names are
   case-insensitive.
 - **Allowed group names:**
   - **ML-KEM PQC & hybrid:** `MLKEM512`, `MLKEM768`, `MLKEM1024`,
