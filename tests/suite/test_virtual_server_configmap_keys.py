@@ -604,6 +604,19 @@ class TestVirtualServerConfigMapWithTls:
             assert negotiated == "TLS_AES_256_GCM_SHA384"
 
             print("Step 2: update ConfigMap with invalid SSL keys and verify warning events without reload failure")
+            vs_updated_text = (
+                f"Configuration for {virtual_server_setup.namespace}/{virtual_server_setup.vs_name} "
+                "was added or updated"
+            )
+            step_1_vs_count = next(
+                (
+                    e.count
+                    for e in reversed(get_events(kube_apis.v1, virtual_server_setup.namespace))
+                    if e.reason == "AddedOrUpdated" and e.message == vs_updated_text
+                ),
+                0,
+            )
+            assert step_1_vs_count >= 1
             before_err_events = get_events(kube_apis.v1, configmap_namespace)
             initial_err_count = next(
                 (e.count for e in reversed(before_err_events) if updated_err_text in e.message),
@@ -619,6 +632,7 @@ class TestVirtualServerConfigMapWithTls:
                 wait_for_event_count_increases(kube_apis, updated_err_text, initial_err_count, configmap_namespace)
             else:
                 assert wait_for_event(kube_apis.v1, updated_err_text, configmap_namespace)
+            wait_for_event_count_increases(kube_apis, vs_updated_text, step_1_vs_count, virtual_server_setup.namespace)
 
             expected_warnings = [
                 "invalid value for 'ssl-ecdh-curve'",
@@ -639,13 +653,18 @@ class TestVirtualServerConfigMapWithTls:
             assert "ssl_conf_command" not in invalid_main_config
             assert "proxy_ssl_conf_command" not in invalid_main_config
 
-            # NGINX reload succeeded with invalid keys ignored; TLS 1.3 handshake still works.
-            negotiated_after_invalid = negotiate_tls13_cipher(
-                virtual_server_setup.public_endpoint.public_ip,
-                virtual_server_setup.vs_host,
-                virtual_server_setup.public_endpoint.port_ssl,
+            # Verify VirtualServer received a clean AddedOrUpdated event (only emitted when NGINX reload succeeded).
+            step_2_vs_events = get_events(kube_apis.v1, virtual_server_setup.namespace)
+            step_2_vs_count = next(
+                (
+                    e.count
+                    for e in reversed(step_2_vs_events)
+                    if e.reason == "AddedOrUpdated" and e.message == vs_updated_text
+                ),
+                0,
             )
-            assert negotiated_after_invalid.startswith("TLS_")
+            assert step_2_vs_count > step_1_vs_count
+            assert all("but was not applied" not in e.message for e in step_2_vs_events)
         finally:
             if is_secret_present(kube_apis.v1, secret_name, virtual_server_setup.namespace):
                 delete_secret(kube_apis.v1, secret_name, virtual_server_setup.namespace)
