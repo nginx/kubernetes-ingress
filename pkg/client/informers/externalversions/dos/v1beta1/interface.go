@@ -8,7 +8,7 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// DosProtectedResources returns a DosProtectedResourceInformer.
+	// DosProtectedResources returns a TypedDosProtectedResourceInformer.
 	DosProtectedResources() TypedDosProtectedResourceInformer
 }
 
