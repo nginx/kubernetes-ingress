@@ -3,6 +3,7 @@ package configs
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -493,20 +494,21 @@ func (cnf *Configurator) hasActiveEmptyHostIngress() bool {
 	return false
 }
 
-func (cnf *Configurator) syncDefaultServerConfig() error {
+func (cnf *Configurator) syncDefaultServerConfig() (bool, error) {
 	if cnf.hasActiveEmptyHostIngress() {
-		return nil
+		return false, nil
 	}
 
 	defaultCfg := cnf.buildDefaultServerConfig()
 	content, err := cnf.templateExecutor.ExecuteIngressConfigTemplate(&defaultCfg)
 	if err != nil {
-		return fmt.Errorf("error generating default server config: %w", err)
+		return false, fmt.Errorf("error generating default server config: %w", err)
 	}
-	if _, err := cnf.nginxManager.CreateConfig(DefaultServerConfigName, content); err != nil {
-		return fmt.Errorf("error writing default server config: %w", err)
+	changed, err := cnf.nginxManager.CreateConfig(DefaultServerConfigName, content)
+	if err != nil {
+		return false, fmt.Errorf("error writing default server config: %w", err)
 	}
-	return nil
+	return changed, nil
 }
 
 // addOrUpdateIngress returns a bool that specifies if the underlying config
@@ -551,6 +553,7 @@ func (cnf *Configurator) addOrUpdateIngress(ingEx *IngressEx) (changed bool, war
 	if configName != name {
 		if current, exists := cnf.ingresses[name]; exists && !current.ValidHosts[emptyHostName] {
 			cnf.nginxManager.DeleteConfig(name)
+			configChanged = true
 		}
 	}
 
@@ -558,11 +561,12 @@ func (cnf *Configurator) addOrUpdateIngress(ingEx *IngressEx) (changed bool, war
 	if (cnf.isPlus && cnf.isPrometheusEnabled) || cnf.isLatencyMetricsEnabled {
 		cnf.updateIngressMetricsLabels(ingEx, nginxCfg.Upstreams)
 	}
-	if err := cnf.syncDefaultServerConfig(); err != nil {
+	defaultChanged, err := cnf.syncDefaultServerConfig()
+	if err != nil {
 		cnf.deferReload()
 		return false, warnings, fmt.Errorf("error syncing default server config for ingress %v: %w", name, err)
 	}
-	return configChanged, warnings, nil
+	return configChanged || defaultChanged, warnings, nil
 }
 
 // AddOrUpdateMergeableIngress adds or updates NGINX configuration for the Ingress resources with Mergeable Types.
@@ -616,6 +620,7 @@ func (cnf *Configurator) addOrUpdateMergeableIngress(mergeableIngs *MergeableIng
 	if configName != name {
 		if current, exists := cnf.ingresses[name]; exists && !current.ValidHosts[emptyHostName] {
 			cnf.nginxManager.DeleteConfig(name)
+			changed = true
 		}
 	}
 
@@ -631,12 +636,13 @@ func (cnf *Configurator) addOrUpdateMergeableIngress(mergeableIngs *MergeableIng
 	if (cnf.isPlus && cnf.isPrometheusEnabled) || cnf.isLatencyMetricsEnabled {
 		cnf.updateIngressMetricsLabels(mergeableIngs.Master, nginxCfg.Upstreams)
 	}
-	if err := cnf.syncDefaultServerConfig(); err != nil {
+	defaultChanged, err := cnf.syncDefaultServerConfig()
+	if err != nil {
 		cnf.deferReload()
 		return false, warnings, fmt.Errorf("error syncing default server config for mergeable ingress %v: %w", name, err)
 	}
 
-	return changed, warnings, nil
+	return changed || defaultChanged, warnings, nil
 }
 
 func (cnf *Configurator) updateVirtualServerMetricsLabels(virtualServerEx *VirtualServerEx, upstreams []version2.Upstream) {
@@ -1202,7 +1208,7 @@ func (cnf *Configurator) DeleteIngress(key string, skipReload bool) error {
 	delete(cnf.ingresses, name)
 	delete(cnf.minions, name)
 	delete(cnf.mergeableIngresses, name)
-	if err := cnf.syncDefaultServerConfig(); err != nil {
+	if _, err := cnf.syncDefaultServerConfig(); err != nil {
 		cnf.deferReload()
 		return fmt.Errorf("error syncing default server config after deleting ingress %v: %w", key, err)
 	}
@@ -1295,15 +1301,16 @@ func (cnf *Configurator) UpdateEndpoints(ingExes []*IngressEx) (Warnings, error)
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
 	allWarnings := newWarnings()
+	var errs []error
+	configChanged := false
 
-	for i, ingEx := range ingExes {
-		_, warnings, err := cnf.addOrUpdateIngress(ingEx)
+	for _, ingEx := range ingExes {
+		changed, warnings, err := cnf.addOrUpdateIngress(ingEx)
 		if err != nil {
-			if i > 0 {
-				cnf.deferReload() // an earlier resource was already written
-			}
-			return allWarnings, fmt.Errorf("error adding or updating ingress %v/%v: %w", ingEx.Ingress.Namespace, ingEx.Ingress.Name, err)
+			errs = append(errs, fmt.Errorf("error adding or updating ingress %v/%v: %w", ingEx.Ingress.Namespace, ingEx.Ingress.Name, err))
+			continue
 		}
+		configChanged = configChanged || changed
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
@@ -1315,16 +1322,16 @@ func (cnf *Configurator) UpdateEndpoints(ingExes []*IngressEx) (Warnings, error)
 		}
 	}
 
-	if cnf.isPlus && !reloadPlus && !cnf.plusWritesSuppressed() {
+	if !cnf.needsEndpointReload(configChanged, reloadPlus) {
 		nl.Debug(l, "No need to reload nginx")
-		return allWarnings, nil
+		return allWarnings, errors.Join(errs...)
 	}
 
 	if err := cnf.Reload(nginx.ReloadForEndpointsUpdate); err != nil {
-		return allWarnings, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err)
+		errs = append(errs, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err))
 	}
 
-	return allWarnings, nil
+	return allWarnings, errors.Join(errs...)
 }
 
 // UpdateEndpointsMergeableIngress updates endpoints in NGINX configuration for a mergeable Ingress resource.
@@ -1332,27 +1339,27 @@ func (cnf *Configurator) UpdateEndpointsMergeableIngress(mergeableIngresses []*M
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
 	allWarnings := newWarnings()
+	var errs []error
+	configChanged := false
 
-	for i := range mergeableIngresses {
-		mergeableIng := mergeableIngresses[i]
-		_, warnings, err := cnf.addOrUpdateMergeableIngress(mergeableIngresses[i])
+	for _, mergeableIng := range mergeableIngresses {
+		changed, warnings, err := cnf.addOrUpdateMergeableIngress(mergeableIng)
 		if err != nil {
-			if i > 0 {
-				cnf.deferReload() // an earlier resource was already written
-			}
-			return allWarnings, fmt.Errorf("error adding or updating mergeableIngress %v/%v: %w", mergeableIngresses[i].Master.Ingress.Namespace, mergeableIngresses[i].Master.Ingress.Name, err)
+			master := mergeableIng.Master.Ingress
+			errs = append(errs, fmt.Errorf("error adding or updating mergeableIngress %v/%v: %w", master.Namespace, master.Name, err))
+			continue
 		}
+		configChanged = configChanged || changed
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
-
 			err = cnf.updatePlusEndpoints(mergeableIng.Master, mergeableIng.Master.Ingress)
 			if err != nil {
 				nl.Warnf(l, "Couldn't update the endpoints via the API: %v; reloading configuration instead", err)
 				reloadPlus = true
 			}
 
-			for _, ing := range mergeableIngresses[i].Minions {
+			for _, ing := range mergeableIng.Minions {
 				err = cnf.updatePlusEndpoints(ing, mergeableIng.Master.Ingress)
 				if err != nil {
 					nl.Warnf(l, "Couldn't update the endpoints via the API: %v; reloading configuration instead", err)
@@ -1362,16 +1369,16 @@ func (cnf *Configurator) UpdateEndpointsMergeableIngress(mergeableIngresses []*M
 		}
 	}
 
-	if cnf.isPlus && !reloadPlus && !cnf.plusWritesSuppressed() {
+	if !cnf.needsEndpointReload(configChanged, reloadPlus) {
 		nl.Debug(l, "No need to reload nginx")
-		return allWarnings, nil
+		return allWarnings, errors.Join(errs...)
 	}
 
 	if err := cnf.Reload(nginx.ReloadForEndpointsUpdate); err != nil {
-		return allWarnings, fmt.Errorf("error reloading NGINX when updating endpoints for %v: %w", mergeableIngresses, err)
+		errs = append(errs, fmt.Errorf("error reloading NGINX when updating endpoints for %v: %w", mergeableIngresses, err))
 	}
 
-	return allWarnings, nil
+	return allWarnings, errors.Join(errs...)
 }
 
 // UpdateEndpointsForVirtualServers updates endpoints in NGINX configuration for the VirtualServer resources.
@@ -1379,15 +1386,16 @@ func (cnf *Configurator) UpdateEndpointsForVirtualServers(virtualServerExes []*V
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
 	allWarnings := newWarnings()
+	var errs []error
+	configChanged := false
 
-	for i, vs := range virtualServerExes {
-		_, warnings, _, err := cnf.addOrUpdateVirtualServer(vs)
+	for _, vs := range virtualServerExes {
+		changed, warnings, _, err := cnf.addOrUpdateVirtualServer(vs)
 		if err != nil {
-			if i > 0 {
-				cnf.deferReload() // an earlier resource was already written
-			}
-			return allWarnings, fmt.Errorf("error adding or updating VirtualServer %v/%v: %w", vs.VirtualServer.Namespace, vs.VirtualServer.Name, err)
+			errs = append(errs, fmt.Errorf("error adding or updating VirtualServer %v/%v: %w", vs.VirtualServer.Namespace, vs.VirtualServer.Name, err))
+			continue
 		}
+		configChanged = configChanged || changed
 		allWarnings.Add(warnings)
 
 		if cnf.isPlus {
@@ -1399,16 +1407,16 @@ func (cnf *Configurator) UpdateEndpointsForVirtualServers(virtualServerExes []*V
 		}
 	}
 
-	if cnf.isPlus && !reloadPlus && !cnf.plusWritesSuppressed() {
+	if !cnf.needsEndpointReload(configChanged, reloadPlus) {
 		nl.Debug(l, "No need to reload nginx")
-		return allWarnings, nil
+		return allWarnings, errors.Join(errs...)
 	}
 
 	if err := cnf.Reload(nginx.ReloadForEndpointsUpdate); err != nil {
-		return allWarnings, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err)
+		errs = append(errs, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err))
 	}
 
-	return allWarnings, nil
+	return allWarnings, errors.Join(errs...)
 }
 
 func (cnf *Configurator) updatePlusEndpointsForVirtualServer(virtualServerEx *VirtualServerEx) error {
@@ -1468,16 +1476,17 @@ func getExternalAuthPort(exAuth *conf_v1.ExternalAuth) int {
 func (cnf *Configurator) UpdateEndpointsForTransportServers(transportServerExes []*TransportServerEx) error {
 	l := nl.LoggerFromContext(cnf.CfgParams.Context)
 	reloadPlus := false
+	var errs []error
+	configChanged := false
 
-	for i, tsEx := range transportServerExes {
+	for _, tsEx := range transportServerExes {
 		// Ignore warnings here as no new warnings should appear when updating Endpoints for TransportServers
-		_, _, err := cnf.addOrUpdateTransportServer(tsEx)
+		changed, _, err := cnf.addOrUpdateTransportServer(tsEx)
 		if err != nil {
-			if i > 0 {
-				cnf.deferReload() // an earlier resource was already written
-			}
-			return fmt.Errorf("error adding or updating TransportServer %v/%v: %w", tsEx.TransportServer.Namespace, tsEx.TransportServer.Name, err)
+			errs = append(errs, fmt.Errorf("error adding or updating TransportServer %v/%v: %w", tsEx.TransportServer.Namespace, tsEx.TransportServer.Name, err))
+			continue
 		}
+		configChanged = configChanged || changed
 		if cnf.isPlus {
 			err := cnf.updatePlusEndpointsForTransportServer(tsEx)
 			if err != nil {
@@ -1487,14 +1496,24 @@ func (cnf *Configurator) UpdateEndpointsForTransportServers(transportServerExes 
 		}
 	}
 
-	if cnf.isPlus && !reloadPlus && !cnf.plusWritesSuppressed() {
+	if !cnf.needsEndpointReload(configChanged, reloadPlus) {
 		nl.Debug(l, "No need to reload nginx")
-		return nil
+		return errors.Join(errs...)
 	}
 	if err := cnf.Reload(nginx.ReloadForEndpointsUpdate); err != nil {
-		return fmt.Errorf("error reloading NGINX when updating endpoints: %w", err)
+		errs = append(errs, fmt.Errorf("error reloading NGINX when updating endpoints: %w", err))
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// needsEndpointReload reports whether the endpoint updates or an existing pending
+// change still need to be applied. On Plus, successful API writes already applied
+// the endpoint updates, even if the on-disk config changed.
+func (cnf *Configurator) needsEndpointReload(configChanged, reloadPlus bool) bool {
+	if cnf.isPlus {
+		return reloadPlus || cnf.plusWritesSuppressed()
+	}
+	return configChanged || cnf.reloadDeferred
 }
 
 func (cnf *Configurator) updatePlusEndpointsForTransportServer(transportServerEx *TransportServerEx) error {
@@ -2072,7 +2091,7 @@ func (cnf *Configurator) UpdateConfig(resources ExtendedResources) (Warnings, Re
 		}
 	}
 
-	if err := cnf.syncDefaultServerConfig(); err != nil {
+	if _, err := cnf.syncDefaultServerConfig(); err != nil {
 		// Main config (above) was already written; see deferReload's invariant.
 		cnf.deferReload()
 		return allWarnings, nil, fmt.Errorf("error syncing default server config: %w", err)
