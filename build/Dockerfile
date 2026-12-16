@@ -19,7 +19,7 @@ ARG GHCR_REGISTRY=ghcr.io
 ARG DOCKER_REGISTRY=docker.io
 
 ############################################# External dependency images #############################################
-FROM ${DOCKER_REGISTRY}/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS golang-builder
+FROM ${DOCKER_REGISTRY}/library/golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b AS golang-builder
 FROM ${DOCKER_REGISTRY}/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 AS busybox-musl
 FROM ${DOCKER_REGISTRY}/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS alpine-base
 
