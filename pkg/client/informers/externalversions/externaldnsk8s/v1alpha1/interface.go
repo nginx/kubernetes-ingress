@@ -8,7 +8,7 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// DNSEndpoints returns a DNSEndpointInformer.
+	// DNSEndpoints returns a TypedDNSEndpointInformer.
 	DNSEndpoints() TypedDNSEndpointInformer
 }
 
