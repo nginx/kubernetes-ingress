@@ -10,12 +10,19 @@ nodes:
         nodeRegistration:
           kubeletExtraArgs:
             node-labels: "ingress-ready=true"
+    # Bind loopback explicitly instead of 0.0.0.0 so port 443 does not collide
+    # with GitHub hosted runners' outbound-proxy on 127.0.0.2:443
+    # (https://github.com/actions/runner-images/issues/15496).
     extraPortMappings:
       - containerPort: 80
         hostPort: 80
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 443
         hostPort: 443
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 32345
         hostPort: 32345
+        listenAddress: "127.0.0.1"
+        protocol: TCP
