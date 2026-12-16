@@ -8,15 +8,15 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// GlobalConfigurations returns a GlobalConfigurationInformer.
+	// GlobalConfigurations returns a TypedGlobalConfigurationInformer.
 	GlobalConfigurations() TypedGlobalConfigurationInformer
-	// Policies returns a PolicyInformer.
+	// Policies returns a TypedPolicyInformer.
 	Policies() TypedPolicyInformer
-	// TransportServers returns a TransportServerInformer.
+	// TransportServers returns a TypedTransportServerInformer.
 	TransportServers() TypedTransportServerInformer
-	// VirtualServers returns a VirtualServerInformer.
+	// VirtualServers returns a TypedVirtualServerInformer.
 	VirtualServers() TypedVirtualServerInformer
-	// VirtualServerRoutes returns a VirtualServerRouteInformer.
+	// VirtualServerRoutes returns a TypedVirtualServerRouteInformer.
 	VirtualServerRoutes() TypedVirtualServerRouteInformer
 }
 
