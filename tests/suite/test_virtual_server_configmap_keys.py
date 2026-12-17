@@ -177,6 +177,17 @@ def negotiate_tls13_cipher(ip_address, host, port, expected_cipher=None, retries
     raise AssertionError(f"TLS 1.3 handshake to {ip}:{port} ({host}) failed after {retries} retries: {last_err}")
 
 
+def wait_for_nginx_conf_containing(v1, ic_namespace, ic_pod_name, expected, retries=30, interval=1):
+    """Poll nginx.conf until it contains expected and return the last read, so callers still assert on it."""
+    config = get_nginx_template_conf(v1, ic_namespace, ic_pod_name)
+    for _ in range(retries):
+        if expected in config:
+            break
+        time.sleep(interval)
+        config = get_nginx_template_conf(v1, ic_namespace, ic_pod_name)
+    return config
+
+
 def assert_event(event_list, event_type, reason, message_substring):
     """
     Assert that an event with specific type, reason, and message substring exists.
@@ -584,7 +595,14 @@ class TestVirtualServerConfigMapWithTls:
             )
             wait_for_event_count_increases(kube_apis, updated_ok_text, initial_ok_count, configmap_namespace)
 
-            main_config = get_nginx_template_conf(kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name)
+            # clean_up from the previous test restores nginx-config without waiting, and that restore emits the
+            # same event, so the event count can increase before these keys reach nginx.conf.
+            main_config = wait_for_nginx_conf_containing(
+                kube_apis.v1,
+                ingress_controller_prerequisites.namespace,
+                ic_pod_name,
+                "ssl_ecdh_curve X25519MLKEM768:P-384;",
+            )
             http_block, stream_block = main_config.split("\nstream {", 1)
             assert "ssl_ecdh_curve X25519MLKEM768:P-384;" in http_block
             assert "ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;" in http_block
