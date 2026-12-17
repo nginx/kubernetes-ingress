@@ -100,7 +100,7 @@ func NewPolicyInformerWithOptions(client versioned.Interface, namespace string, 
 // Always prefer using an informer factory to get a shared informer instead of getting an independent
 // one. This reduces memory footprint and number of connections to the server.
 func NewTypedPolicyInformerWithOptions(client versioned.Interface, namespace string, options internalinterfaces.InformerOptions) PolicyIndexInformer {
-	gvr := schema.GroupVersionResource{Group: "k8s.nginx.org", Version: "v1", Resource: "policys"}
+	gvr := schema.GroupVersionResource{Group: "k8s.nginx.org", Version: "v1", Resource: "policies"}
 	identifier := options.InformerName.WithResource(gvr)
 	tweakListOptions := options.TweakListOptions
 	return cache.NewTypedSharedIndexInformer[*apisconfigurationv1.Policy](cache.NewSharedIndexInformerWithOptions(

@@ -25,6 +25,7 @@ type GlobalConfigurationInterface interface {
 	Create(ctx context.Context, globalConfiguration *configurationv1.GlobalConfiguration, opts metav1.CreateOptions) (*configurationv1.GlobalConfiguration, error)
 	Update(ctx context.Context, globalConfiguration *configurationv1.GlobalConfiguration, opts metav1.UpdateOptions) (*configurationv1.GlobalConfiguration, error)
 	Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error
+	DeleteWithResult(ctx context.Context, name string, opts metav1.DeleteOptions) (metav1.APIResult, error)
 	DeleteCollection(ctx context.Context, opts metav1.DeleteOptions, listOpts metav1.ListOptions) error
 	Get(ctx context.Context, name string, opts metav1.GetOptions) (*configurationv1.GlobalConfiguration, error)
 	List(ctx context.Context, opts metav1.ListOptions) (*configurationv1.GlobalConfigurationList, error)
