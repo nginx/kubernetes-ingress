@@ -104,6 +104,31 @@ Plus images receive `$(PLUS_ARGS)`: `--secret id=nginx-repo.crt --secret id=ngin
 | `ubi-setup.sh` | UBI-specific: installs shadow-utils, creates nginx user/group (101:0) |
 | `ubi-clean.sh` | UBI-specific: removes build-time packages, cleans dnf cache |
 
+### F5 package mirror (`f5-repo.sh`)
+
+`f5-repo.sh setup` points the Debian package repos at the F5 Artifactory mirror for one `RUN` step and `f5-repo.sh restore` puts the originals back in the same `RUN`, so credentials and mirror URLs never reach an image layer. Setup reads `F5_REPO_USER`/`F5_REPO_TOKEN` (optional `--secret` mounts) plus the build args `F5_REPO_HOST` (bare host, no `/artifactory`), `F5_DEBIAN_REPO`, and `F5_DEBIAN_SECURITY_REPO`. **With no `F5_REPO_TOKEN` it exits immediately and the public repos are used**; this is how public and fork builds stay off Artifactory.
+
+- **Remote repos** pass the upstream signed index through, so the base image already trusts them.
+- **Virtual repos** are re-signed by Artifactory with the repo's key pair. `setup` reads the repo config (`api/repositories/<repo>`, field `primaryKeyPairRef`, falling back to `keyPair`), downloads that key pair's public key and `track`s it so `restore` deletes it. An unreadable config means "no key pair", so remote repos never depend on API permissions.
+  - Debian: `Signed-By` lists the Artifactory key **and** `debian-archive-keyring.pgp`, because the virtual repo re-signs some suites (`trixie`) and passes others (`trixie-updates`, `trixie-security`) through with Debian's own signature. `debian-slim` has no curl or wget, so the download uses `/usr/lib/apt/apt-helper`; `Acquire::https::SendAccept "false"` stops apt sending `Accept: text/*`, which the Artifactory JSON API answers with `406`.
+
+Local build (the Makefile defaults to the virtual repos; use `<host>` from the team docs, never commit it):
+
+```sh
+F5_REPO_USER=<user> F5_REPO_TOKEN=<token> F5_REPO_HOST=<host> make debian-image-plus
+docker run --rm --user 0 --entrypoint sh <image> -c 'grep -rl "$0" /etc; test $? -eq 1' <host>   # leak check: must print nothing
+make debian-image-plus F5_DEBIAN_REPO=debian-remote F5_DEBIAN_SECURITY_REPO=debian-security-remote   # same script against remote repos
+```
+
+Troubleshooting:
+
+| Log line | Cause |
+| --- | --- |
+| apt `The repository ... is not signed` with no `InRelease` | the virtual Debian repo has no key pair (`primaryKeyPairRef` empty) |
+| apt `Missing key ... needed to verify signature` | the suite is signed by Debian, not Artifactory: `Signed-By` must also list `debian-archive-keyring.pgp` |
+| `F5_<OS>_REPO must be set` | the matching `F5_REMOTE_<OS>_REPO` / `F5_VIRTUAL_<OS>_REPO` CI variable is missing |
+| `404` on every URL | `F5_REPO_HOST` includes `/artifactory`; the script adds it |
+
 ---
 
 ## Key Conventions
