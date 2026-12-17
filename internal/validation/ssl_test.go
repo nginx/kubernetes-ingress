@@ -62,8 +62,6 @@ func TestValidateSSLECDHCurve(t *testing.T) {
 		"secp384r1",
 		"P-521",
 		"secp521r1",
-		"P-224",
-		"secp224r1",
 		// FFDHE
 		"ffdhe2048",
 		"ffdhe3072",
@@ -84,6 +82,10 @@ func TestValidateSSLECDHCurve(t *testing.T) {
 		"?X25519/P-256",
 		"P-384/?X25519:?X448",
 		"X25519MLKEM768/?X25519:?X448/P-384",
+		// P-224 next to a group that TLS 1.3 defines
+		"P-224:P-256",
+		"?X25519:secp224r1:P-384",
+		"secp224r1/ffdhe2048",
 	}
 	for _, value := range accepted {
 		if err := ValidateSSLECDHCurve(value); err != nil {
@@ -148,6 +150,12 @@ func TestValidateSSLECDHCurve(t *testing.T) {
 		"?X448",
 		"?X25519:?X448",
 		"?*X25519/?*X448",
+		// Only P-224, which TLS 1.3 does not define, so every handshake fails
+		"P-224",
+		"secp224r1",
+		"P-224:secp224r1",
+		"?X25519:P-224",
+		"?*X448/secp224r1",
 		// NGINX injection / delimiter payloads
 		"MLKEM1024; return 500;",
 		"MLKEM1024{ }",
@@ -215,6 +223,19 @@ func TestParseSSLConfCommands(t *testing.T) {
 					{Name: "ClientSignatureAlgorithms", Value: "ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:rsa_pss_pss_sha256:rsa_pss_pss_sha384:rsa_pss_pss_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:rsa_pkcs1_sha512"},
 				},
 			},
+			{
+				name: "ChaCha20, CCM_8 and RSA PKCS#1 next to values that work on every image",
+				raw: "Ciphersuites TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256\n" +
+					"Ciphersuites TLS_AES_128_CCM_8_SHA256:TLS_AES_256_GCM_SHA384\n" +
+					"SignatureAlgorithms RSA+SHA256:RSA-PSS+SHA256\n" +
+					"ClientSignatureAlgorithms rsa_pkcs1_sha384:ecdsa_secp384r1_sha384\n",
+				want: []SSLConfCommand{
+					{Name: "Ciphersuites", Value: "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"},
+					{Name: "Ciphersuites", Value: "TLS_AES_128_CCM_8_SHA256:TLS_AES_256_GCM_SHA384"},
+					{Name: "SignatureAlgorithms", Value: "RSA+SHA256:RSA-PSS+SHA256"},
+					{Name: "ClientSignatureAlgorithms", Value: "rsa_pkcs1_sha384:ecdsa_secp384r1_sha384"},
+				},
+			},
 		}
 
 		for _, tc := range cases {
@@ -277,6 +298,13 @@ func TestParseSSLConfCommands(t *testing.T) {
 			{name: "empty colon segment ciphersuites", raw: "Ciphersuites TLS_AES_256_GCM_SHA384::TLS_AES_128_GCM_SHA256"},
 			{name: "excluded non-FIPS signature algorithm", raw: "SignatureAlgorithms ed25519"},
 			{name: "empty colon segment sigalgs", raw: "SignatureAlgorithms ECDSA+SHA256::RSA+SHA256"},
+			// Values that leave no ciphersuite or signature algorithm on some images
+			{name: "only ChaCha20, which FIPS images lack", raw: "Ciphersuites TLS_CHACHA20_POLY1305_SHA256"},
+			{name: "only CCM_8, which OpenSSL disables by default", raw: "Ciphersuites TLS_AES_128_CCM_8_SHA256"},
+			{name: "only ChaCha20 and CCM_8", raw: "Ciphersuites TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_8_SHA256"},
+			{name: "only RSA PKCS#1 in SignatureAlgorithms", raw: "SignatureAlgorithms RSA+SHA256"},
+			{name: "only RSA PKCS#1 names in SignatureAlgorithms", raw: "SignatureAlgorithms rsa_pkcs1_sha256:RSA+SHA512"},
+			{name: "only RSA PKCS#1 in ClientSignatureAlgorithms", raw: "ClientSignatureAlgorithms rsa_pkcs1_sha512"},
 			// All-or-nothing: valid first line, invalid second line
 			{name: "all-or-nothing second line invalid", raw: "Ciphersuites TLS_AES_256_GCM_SHA384\nSignatureAlgorithms ECDSA+Sha256"},
 			// Injection payloads
@@ -338,6 +366,9 @@ func TestParseProxySSLConfCommands(t *testing.T) {
 		{name: "Groups 5 key shares", raw: "Groups ?*X25519:?*X448:*P-256:*P-384:*P-521"},
 		{name: "Groups X25519 without '?' prefix", raw: "Groups X25519MLKEM768:X25519"},
 		{name: "Curves only X25519 and X448", raw: "Curves ?X25519:?X448"},
+		{name: "Groups only P-224", raw: "Groups P-224"},
+		{name: "Ciphersuites only ChaCha20", raw: "Ciphersuites TLS_CHACHA20_POLY1305_SHA256"},
+		{name: "SignatureAlgorithms only RSA PKCS#1", raw: "SignatureAlgorithms rsa_pkcs1_sha256"},
 		{name: "wrong case group", raw: "Groups mlkem1024"},
 		{name: "MinProtocol overrides EgressMTLS protocols", raw: "MinProtocol TLSv1.3"},
 		{name: "MaxProtocol overrides EgressMTLS protocols", raw: "MaxProtocol TLSv1.2"},

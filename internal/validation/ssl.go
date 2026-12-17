@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -65,11 +66,27 @@ var (
 		"X448":   {},
 	}
 
+	// tls12OnlyTLSGroups are allowed groups that TLS 1.3 does not define
+	// (RFC 8446, section 4.2.7). NIC enables TLS 1.3 by default, so with only
+	// these groups every TLS 1.3 client fails and HTTPS upstreams return 502.
+	tls12OnlyTLSGroups = map[string]struct{}{
+		"P-224":     {},
+		"secp224r1": {},
+	}
+
 	validTLS13Ciphersuites = map[string]struct{}{
 		"TLS_AES_256_GCM_SHA384":       {},
 		"TLS_AES_128_GCM_SHA256":       {},
 		"TLS_CHACHA20_POLY1305_SHA256": {},
 		"TLS_AES_128_CCM_SHA256":       {},
+		"TLS_AES_128_CCM_8_SHA256":     {},
+	}
+
+	// limitedTLS13Ciphersuites are allowed suites that do not work on every NIC
+	// image: the FIPS provider has no ChaCha20-Poly1305, and OpenSSL disables
+	// CCM_8 at its default security level.
+	limitedTLS13Ciphersuites = map[string]struct{}{
+		"TLS_CHACHA20_POLY1305_SHA256": {},
 		"TLS_AES_128_CCM_8_SHA256":     {},
 	}
 
@@ -96,6 +113,22 @@ var (
 		"rsa_pkcs1_sha384":       {},
 		"rsa_pkcs1_sha512":       {},
 	}
+
+	// pkcs1SignatureAlgorithms are the allowed RSA PKCS#1 v1.5 algorithms. TLS 1.3
+	// does not allow them in handshake signatures (RFC 8446, section 4.2.3).
+	pkcs1SignatureAlgorithms = map[string]struct{}{
+		"RSA+SHA256":       {},
+		"RSA+SHA384":       {},
+		"RSA+SHA512":       {},
+		"rsa_pkcs1_sha256": {},
+		"rsa_pkcs1_sha384": {},
+		"rsa_pkcs1_sha512": {},
+	}
+
+	errLimitedCiphersuites = errors.New("must include a TLS 1.3 ciphersuite other than TLS_CHACHA20_POLY1305_SHA256 " +
+		"and TLS_AES_128_CCM_8_SHA256: FIPS images do not support ChaCha20-Poly1305, and OpenSSL disables CCM_8 by default")
+	errPKCS1SignatureAlgorithms = errors.New("must include an ECDSA or RSA-PSS signature algorithm " +
+		"because TLS 1.3 handshakes cannot use RSA PKCS#1 (RSA+SHA* and rsa_pkcs1_*)")
 )
 
 // ValidateSSLECDHCurve validates a value for NGINX's ssl_ecdh_curve directive:
@@ -117,16 +150,18 @@ func ValidateSSLECDHCurve(value string) error {
 //
 // So that one value works on every NIC image, X25519 and X448 need the '?'
 // prefix, which makes OpenSSL skip a group that no loaded provider supports,
-// and the list must name at least one other group. On the FIPS images NGINX
-// fails to load the list without the prefix, and without another group it
-// loads but every TLS handshake fails.
+// and the list must name a group that every image can use in TLS 1.3. On the
+// FIPS images NGINX fails to load the list without the prefix. Without such a
+// group the list loads, but on the FIPS images every handshake fails when only
+// X25519 and X448 are left, and on every image TLS 1.3 clients and HTTPS
+// upstreams fail when only P-224 is left.
 func validateTLSGroupList(value string) error {
 	if value == "" {
 		return fmt.Errorf("must not be empty")
 	}
 
 	keyShares := 0
-	hasFIPSGroup := false
+	hasTLS13Group := false
 	for _, tuple := range strings.Split(value, "/") {
 		if tuple == "" {
 			return fmt.Errorf("empty group tuple in %q", value)
@@ -142,8 +177,8 @@ func validateTLSGroupList(value string) error {
 			if keyShare {
 				keyShares++
 			}
-			if _, ok := fipsUnsupportedTLSGroups[group]; !ok {
-				hasFIPSGroup = true
+			if isTLS13GroupOnEveryImage(group) {
+				hasTLS13Group = true
 			}
 		}
 	}
@@ -151,10 +186,18 @@ func validateTLSGroupList(value string) error {
 	if keyShares > maxTLSKeyShares {
 		return fmt.Errorf("at most %d '*'-prefixed TLS key shares are allowed", maxTLSKeyShares)
 	}
-	if !hasFIPSGroup {
-		return fmt.Errorf("must include a TLS group other than X25519 and X448 because FIPS images do not support them")
+	if !hasTLS13Group {
+		return fmt.Errorf("must include a TLS group other than X25519, X448, P-224 and secp224r1: " +
+			"FIPS images do not support X25519 or X448, and TLS 1.3 does not define P-224")
 	}
 	return nil
+}
+
+// isTLS13GroupOnEveryImage reports whether every NIC image can use group in TLS 1.3.
+func isTLS13GroupOnEveryImage(group string) bool {
+	_, fipsUnsupported := fipsUnsupportedTLSGroups[group]
+	_, tls12Only := tls12OnlyTLSGroups[group]
+	return !fipsUnsupported && !tls12Only
 }
 
 // validateTLSGroupEntry validates one group list entry and returns the group
@@ -226,28 +269,32 @@ func parseSSLConfCommands(raw string, isProxy bool) ([]SSLConfCommand, error) {
 func validateSSLConfCommand(name, value string, isProxy bool) error {
 	switch name {
 	case "Ciphersuites":
-		return validateColonAllowlist(value, validTLS13Ciphersuites, "TLS 1.3 ciphersuite")
+		return validateColonAllowlist(value, validTLS13Ciphersuites, limitedTLS13Ciphersuites, "TLS 1.3 ciphersuite", errLimitedCiphersuites)
 	case "Groups", "Curves":
 		if !isProxy {
 			return fmt.Errorf("command %q is not supported for ssl-conf-command", name)
 		}
 		return validateTLSGroupList(value)
 	case "SignatureAlgorithms":
-		return validateColonAllowlist(value, validSignatureAlgorithms, "signature algorithm")
+		return validateColonAllowlist(value, validSignatureAlgorithms, pkcs1SignatureAlgorithms, "signature algorithm", errPKCS1SignatureAlgorithms)
 	case "ClientSignatureAlgorithms":
 		if isProxy {
 			return fmt.Errorf("command %q is not supported for proxy-ssl-conf-command", name)
 		}
-		return validateColonAllowlist(value, validSignatureAlgorithms, "signature algorithm")
+		return validateColonAllowlist(value, validSignatureAlgorithms, pkcs1SignatureAlgorithms, "signature algorithm", errPKCS1SignatureAlgorithms)
 	default:
 		return fmt.Errorf("unsupported SSL_CONF_cmd %q", name)
 	}
 }
 
-func validateColonAllowlist(value string, allowlist map[string]struct{}, kind string) error {
+// validateColonAllowlist checks every colon-separated token against allowlist
+// and returns errLimited unless one token is outside limited, so that the list
+// works on every NIC image.
+func validateColonAllowlist(value string, allowlist, limited map[string]struct{}, kind string, errLimited error) error {
 	if value == "" {
 		return fmt.Errorf("must not be empty")
 	}
+	hasUnlimited := false
 	for _, token := range strings.Split(value, ":") {
 		if token == "" {
 			return fmt.Errorf("empty %s entry in %q", kind, value)
@@ -255,6 +302,12 @@ func validateColonAllowlist(value string, allowlist map[string]struct{}, kind st
 		if _, ok := allowlist[token]; !ok {
 			return fmt.Errorf("unsupported %s %q", kind, token)
 		}
+		if _, ok := limited[token]; !ok {
+			hasUnlimited = true
+		}
+	}
+	if !hasUnlimited {
+		return errLimited
 	}
 	return nil
 }
