@@ -16,15 +16,15 @@ DOS_REPO					  ?= "pkgs.nginx.com" ## The package repo to install nginx app prot
 F5_REPO_USER                  ?= ## The user for the F5 package repository.
 F5_REPO_TOKEN                 ?= ## The token for the F5 package repository.
 F5_REPO_HOST                  ?= ## The host of the F5 package mirror (Artifactory).
-F5_ALPINE_REPO                ?= alpine-remote ## The Artifactory repository mirroring the Alpine package repos.
-F5_DEBIAN_REPO                ?= debian-remote ## The Artifactory repository mirroring deb.debian.org/debian.
-F5_DEBIAN_SECURITY_REPO       ?= debian-security-remote ## The Artifactory repository mirroring deb.debian.org/debian-security.
-F5_UBI_REPO                   ?= redhat-cbn-ubi-remote ## The Artifactory repository mirroring cdn-ubi.redhat.com.
-F5_EPEL_REPO                  ?= rpm-epel-remote ## The Artifactory repository mirroring the EPEL package repos.
-F5_FEDORA_REPO                ?= fedoraproject-rpm-remote ## The Artifactory repository mirroring dl.fedoraproject.org/pub/epel (epel-release download).
+F5_ALPINE_REPO                ?= nginx-ingress-controller-alpine-virtual ## The Artifactory repository mirroring the Alpine package repos.
+F5_DEBIAN_REPO                ?= nginx-ingress-controller-debian-virtual ## The Artifactory repository mirroring deb.debian.org/debian.
+F5_DEBIAN_SECURITY_REPO       ?= nginx-ingress-controller-debian-security-virtual ## The Artifactory repository mirroring deb.debian.org/debian-security.
+F5_UBI_REPO                   ?= nginx-ingress-controller-redhat-virtual ## The Artifactory repository mirroring cdn-ubi.redhat.com.
+F5_EPEL_REPO                  ?= nginx-ingress-controller-epel-virtual ## The Artifactory repository mirroring the EPEL package repos.
+F5_FEDORA_REPO                ?= nginx-ingress-controller-fedora-virtual ## The Artifactory repository mirroring dl.fedoraproject.org/pub/epel (epel-release download).
 
 # renovate: datasource=docker depName=nginx/nginx
-NGINX_OSS_VERSION             ?= 1.31.10
+NGINX_OSS_VERSION             ?= 1.31.11
 NGINX_PLUS_VERSION            ?= R37.3
 
 NAP_WAF_VERSION               ?= 37.3+5.777
@@ -57,11 +57,11 @@ UBI10_PACKAGES_IMAGE ?= $(strip $(GHCR_REGISTRY))/nginx/dependencies/nginx-ubi:u
 STATICCHECK_VERSION ?= 452d5bb86b45416c35891262f6a11dbd6a970117
 
 # renovate: datasource=github-tags depName=golang/vuln
-GOVULNCHECK_VERSION ?= v1.9.0
+GOVULNCHECK_VERSION ?= v1.11.0
 
 GO_DOCKER_IMAGE_NAME    ?= $(strip $(DOCKER_REGISTRY))/library/golang
 # renovate: datasource=docker depName=golang versioning=docker
-GO_DOCKER_IMAGE_VERSION ?= 1.27.4-trixie
+GO_DOCKER_IMAGE_VERSION ?= 1.27.5-trixie
 GO_DOCKER_IMAGE         ?= $(GO_DOCKER_IMAGE_NAME):$(GO_DOCKER_IMAGE_VERSION)
 
 PREFIX                        ?= nginx/nginx-ingress ## The name of the image. For example, nginx/nginx-ingress
@@ -87,9 +87,9 @@ PLATFORM                      ?= linux/amd64 ## The platform(s) for dependency i
 GOOS                          ?= linux ## The OS of the binary. For example linux, darwin
 TELEMETRY_ENDPOINT            ?= oss.edge.df.f5.com:443
 # renovate: datasource=github-releases depName=golangci/golangci-lint
-GOLANGCI_LINT_VERSION         ?= v2.15.0 ## The version of golangci-lint to use
+GOLANGCI_LINT_VERSION         ?= v2.16.0 ## The version of golangci-lint to use
 # renovate: datasource=go depName=golang.org/x/tools
-GOIMPORTS_VERSION             ?= v0.53.0 ## The version of goimports to use
+GOIMPORTS_VERSION             ?= v0.54.0 ## The version of goimports to use
 # renovate: datasource=go depName=mvdan.cc/gofumpt
 GOFUMPT_VERSION               ?= v0.12.0 ## The version of gofumpt to use
 

@@ -22,9 +22,9 @@ import (
 // pending (see the invariant documented on Configurator.deferReload). Every
 // entry on this list has been checked to either honor that invariant or to
 // not need to (the two state-only accessors, which never write NGINX
-// config). The four UpdateEndpoints* entries call Configurator.deferReload from
-// their loops once an earlier iteration wrote; the three AddOrUpdate* entries
-// rely on their addOrUpdate* helpers calling it on post-write errors.
+// config). The four UpdateEndpoints* entries continue past errors and decide
+// at the end whether to reload. Both they and the AddOrUpdate* entries rely
+// on per-resource helpers to call deferReload on post-write errors.
 //
 // If this test fails because it found a method NOT on this list: a new
 // Configurator call was added somewhere reachable from an endpointslice-only
@@ -47,8 +47,7 @@ import (
 // functions) without that cost.
 var configuratorCallAllowlist = map[string]bool{
 	// Reached directly from syncEndpointSlices for ordinary (non-controller)
-	// resources. All four already mark the batch dirty on error via
-	// Configurator.deferReload.
+	// resources. All four reach the reload decision even on resource errors.
 	"UpdateEndpoints":                    true,
 	"UpdateEndpointsMergeableIngress":    true,
 	"UpdateEndpointsForVirtualServers":   true,
