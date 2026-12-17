@@ -151,7 +151,9 @@ stream {
 
 The allowed parameters below are sourced from OpenSSL 3.5 (`ssl/ssl_conf.c`
 and `SSL_CONF_cmd(3)`) and verified against `nginx -t` across NIC's OpenSSL 3.5
-base OS images.
+base OS images. A few values work on some images only, or not on their own.
+The list rules below accept them only next to a value that works on every
+image.
 
 #### TLS Groups (`ssl-ecdh-curve`, `Groups`, `Curves`)
 
@@ -167,6 +169,15 @@ base OS images.
   - **Classical ECDHE:** `X25519`, `X448`, `P-256`, `prime256v1`, `secp256r1`,
     `P-384`, `secp384r1`, `P-521`, `secp521r1`, `P-224`, `secp224r1`
   - **FFDHE:** `ffdhe2048`, `ffdhe3072`, `ffdhe4096`, `ffdhe6144`, `ffdhe8192`
+- **`X25519` and `X448`:** accepted only with the `?` prefix (for example
+  `X25519MLKEM768:?X25519:P-256`). The FIPS images support neither group, so
+  NGINX fails to load a list that names them without `?`. With `?`, OpenSSL
+  skips them on the FIPS images and uses them on the other images.
+- **A group that every image can use in TLS 1.3:** each list must name a
+  group other than `X25519`, `X448`, `P-224` and `secp224r1`. A list of only
+  `?X25519` or `?X448` loads on the FIPS images, but every handshake fails.
+  TLS 1.3 does not define P-224, so with only `P-224` every TLS 1.3 client
+  fails (`no suitable key share`) and HTTPS upstreams return `502`.
 
 #### OpenSSL Commands (`ssl-conf-command`, `proxy-ssl-conf-command`)
 
@@ -183,9 +194,29 @@ additively later without changing the ConfigMap schema.
 | --- | --- | --- |
 | `Ciphersuites` | `ssl-conf-command`, `proxy-ssl-conf-command` | Colon-separated: `TLS_AES_256_GCM_SHA384`, `TLS_AES_128_GCM_SHA256`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_CCM_SHA256`, `TLS_AES_128_CCM_8_SHA256` |
 | `Groups`, `Curves` | `proxy-ssl-conf-command` | Allowed TLS group list above (excluding `auto`) |
-| `MinProtocol`, `MaxProtocol` | `proxy-ssl-conf-command` | `None`, `TLSv1`, `TLSv1.1`, `TLSv1.2`, `TLSv1.3` |
 | `SignatureAlgorithms` | `ssl-conf-command`, `proxy-ssl-conf-command` | Colon-separated: `ECDSA+SHA256`, `ECDSA+SHA384`, `ECDSA+SHA512`, `RSA-PSS+SHA256`, `RSA-PSS+SHA384`, `RSA-PSS+SHA512`, `RSA+SHA256`, `RSA+SHA384`, `RSA+SHA512`, `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `ecdsa_secp521r1_sha512`, `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384`, `rsa_pss_rsae_sha512`, `rsa_pss_pss_sha256`, `rsa_pss_pss_sha384`, `rsa_pss_pss_sha512`, `rsa_pkcs1_sha256`, `rsa_pkcs1_sha384`, `rsa_pkcs1_sha512` |
 | `ClientSignatureAlgorithms` | `ssl-conf-command` | Same as `SignatureAlgorithms` above |
+
+Some allowed values pass `nginx -t` but break handshakes when a list contains
+nothing else, so each list must also contain a value without that limitation:
+
+- A `Ciphersuites` list must include a suite other than
+  `TLS_CHACHA20_POLY1305_SHA256` and `TLS_AES_128_CCM_8_SHA256`. The FIPS
+  provider has no ChaCha20, so with only ChaCha20 the FIPS images refuse every
+  handshake (`no ciphers available`). OpenSSL rates CCM_8 at 64 bits of
+  security and refuses it above security level 0, so with only CCM_8 every
+  TLS 1.3 client fails and HTTPS upstreams return `502`.
+- A `SignatureAlgorithms` or `ClientSignatureAlgorithms` list must include an
+  ECDSA or RSA-PSS algorithm. TLS 1.3 handshakes cannot use RSA PKCS#1
+  (`RSA+SHA*`, `rsa_pkcs1_*`; RFC 8446, section 4.2.3), so with only PKCS#1
+  every TLS 1.3 client fails (`no suitable signature algorithm`).
+
+`MinProtocol` and `MaxProtocol` are not accepted in either key. NGINX applies
+`proxy_ssl_conf_command` after `proxy_ssl_protocols`, so an `http`-level
+`MinProtocol` or `MaxProtocol` would override the protocols that EgressMTLS
+policies set per location: `nginx -t` passes, then requests fail with `502`
+and `no protocols available`. Client-side protocols stay with `ssl-protocols`,
+and backend protocols with the EgressMTLS `protocols` field.
 
 ### Validation, Warnings, and Snippets
 
@@ -217,8 +248,8 @@ additively later without changing the ConfigMap schema.
 ### Cross-OS and FIPS Compatibility
 
 All four NIC `5.9.0` base environments (`alpine:3.24`, `debian:trixie-slim`,
-`ubi10-minimal:10.3`, and `-alpine-fips` once upgraded to the OpenSSL 3.5.9
-FIPS provider) run OpenSSL 3.5 with ML-KEM support (`MLKEM512`/`768`/`1024`,
+`ubi10-minimal:10.3`, and `-alpine-fips` with the OpenSSL 3.5.9 FIPS provider
+from `alpine-fips` 0.7.0) run OpenSSL 3.5 with ML-KEM support (`MLKEM512`/`768`/`1024`,
 `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`).
 
 - Empirical testing across `alpine:3.24`, `debian:trixie-slim`, and
@@ -228,10 +259,16 @@ FIPS provider) run OpenSSL 3.5 with ML-KEM support (`MLKEM512`/`768`/`1024`,
 - Non-FIPS algorithms not needed by this feature (`brainpool*`, `ed25519`,
   `ed448`, `mldsa*`/`ML-DSA-*`) are excluded so the same allowlist applies
   cleanly across standard and FIPS images.
-- Note: on `-alpine-fips` under the OpenSSL 3.5.9 FIPS provider, standalone
-  `X25519` is not negotiated for FIPS handshakes (hybrid `X25519MLKEM768` and
-  NIST curves are used instead); `nginx -t` loading for `X25519` / `X448`
-  should be re-verified against the updated `5.9.0` FIPS image.
+- With the OpenSSL 3.5.9 FIPS provider, `nginx -t` fails for any group list
+  that names `X25519` or `X448` without the `?` prefix
+  (`SSL_CTX_set1_curves_list(...) failed`).
+- Runtime check on CI images built from the implementation (OSS and Plus on
+  Debian, Alpine and UBI, and Plus Alpine FIPS): every allowed value passes
+  `nginx -t`, in the form validation accepts and in every context where it is
+  allowed, and TLS handshakes complete on `http` and `stream` listeners and to
+  an HTTPS upstream. The exceptions are the values covered by the list rules
+  above. On their own they break handshakes, and lists that also contain a
+  value without that limitation work on every image.
 
 ## Acceptance Criteria
 
@@ -242,12 +279,18 @@ FIPS provider) run OpenSSL 3.5 with ML-KEM support (`MLKEM512`/`768`/`1024`,
 - `proxy-ssl-conf-command` renders one `proxy_ssl_conf_command <name> <value>;`
   per line in `http` only on both NGINX OSS and NGINX Plus.
 - Every parameter in [Allowed Parameters](#allowed-parameters) is accepted by
-  Go validation and loads cleanly in NGINX across all `5.9.0` base OS images.
-- Unknown groups (`X25519MLKEM768:NotAGroup`), malformed separators (`::`,
+  Go validation and loads cleanly in NGINX across all `5.9.0` base OS images,
+  and every list that follows the list rules there completes TLS handshakes on
+  all of them.
+- Unknown groups (`X25519MLKEM768:NotAGroup`), `X25519` or `X448` without the
+  `?` prefix, lists that break the list rules (only `P-224`, only `?X25519`,
+  `Ciphersuites TLS_CHACHA20_POLY1305_SHA256`, `SignatureAlgorithms RSA+SHA256`),
+  malformed separators (`::`,
   `//`, `auto:MLKEM1024`), unknown or unsupported commands (`Ciphersuite`,
-  `Certificate`, `CipherString`, `ClientSignatureAlgorithms` in
-  `proxy-ssl-conf-command`), bad or wrong-case values (`TLS_AES_256_GCM_SHA256`,
-  `MinProtocol tlsv1.3`, `SignatureAlgorithms ECDSA+Sha256`), empty values,
+  `Certificate`, `CipherString`, `MinProtocol`, `MaxProtocol`,
+  `ClientSignatureAlgorithms` in `proxy-ssl-conf-command`), bad or wrong-case
+  values (`TLS_AES_256_GCM_SHA256`, `Groups mlkem1024`,
+  `SignatureAlgorithms ECDSA+Sha256`), empty values,
   carriage returns, non-ASCII spaces (U+00A0), and all NGINX directive
   delimiters are rejected with a ConfigMap `Warning` event and never written to
   `nginx.conf`.
@@ -304,7 +347,7 @@ flowchart TD
 | Character-class regex only (like `ssl-ciphers`) | Stops injection only; typos such as `X25519MLKEM768:NotAGroup`, `Ciphersuite`, or `TLS_AES_256_GCM_SHA256` still fail NGINX reload. |
 | Probe values with `nginx -t` during ConfigMap parsing | Adds subprocess execution, temp files/certs, and layer violations to the validation path. |
 | Runtime FIPS file/sysctl sniffing in Go | Brittle and inconsistent across container environments, and unnecessary once all `5.9.0` images ship OpenSSL 3.5 providers. |
-| Dedicated single-value ConfigMap keys instead of `ssl-conf-command` / `proxy-ssl-conf-command` | Covering all PQC settings (`Groups`, `Ciphersuites`, `SignatureAlgorithms`, `ClientSignatureAlgorithms`, backend `MinProtocol`) expands to 8 separate keys and requires new ConfigMap keys for any future OpenSSL command. Keeping the 3 keys avoids key explosion while allowing additive command expansion later. |
+| Dedicated single-value ConfigMap keys instead of `ssl-conf-command` / `proxy-ssl-conf-command` | Covering all PQC settings (`Groups`, `Ciphersuites`, `SignatureAlgorithms`, `ClientSignatureAlgorithms`) expands to 7 separate keys and requires new ConfigMap keys for any future OpenSSL command. Keeping the 3 keys avoids key explosion while allowing additive command expansion later. |
 | Allow `CipherString` in `ssl-conf-command` | Duplicates `ssl-ciphers` and reintroduces `no cipher match` reload errors because arbitrary OpenSSL cipher strings cannot be validated with a simple allowlist. |
 
 ## Risks
@@ -355,11 +398,14 @@ Definition of Done gates before completion:
 
 - **Unit and negative tests:** Valid inputs, typos, malformed separators,
   disallowed commands, strict case-sensitivity across all command names, groups,
-  and values (including `MinProtocol tlsv1.3` and
+  and values (including `Groups mlkem1024` and
   `SignatureAlgorithms ECDSA+Sha256`), non-ASCII whitespace, and
   escaping-contract assertions all pass.
 - **Injection tests:** ConfigMap injection suite passes for all three keys
   across OSS and Plus.
+- **Runtime checks:** every allowed value passes `nginx -t`, and every list
+  that follows the list rules completes TLS handshakes, on the OSS and Plus
+  Debian, Alpine and UBI images and the Plus Alpine FIPS image.
 - **Snapshot tests:** OSS and Plus fixtures added *before* running
   `make test-update-snaps`; `git diff -- '**/__snapshots__/**'` is non-empty,
   shows the new directives in both OSS and Plus snapshots (`http` + `stream`
