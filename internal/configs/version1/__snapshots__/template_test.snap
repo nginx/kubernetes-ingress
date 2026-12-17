@@ -1012,7 +1012,7 @@ http {
     ssl_conf_command SignatureAlgorithms ECDSA+SHA384;
     proxy_ssl_conf_command Groups MLKEM1024;
     proxy_ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;
-    proxy_ssl_conf_command MinProtocol TLSv1.3;
+    proxy_ssl_conf_command SignatureAlgorithms ECDSA+SHA384;
 
     include /etc/nginx/config-version.conf;
     include /etc/nginx/conf.d/*.conf;
@@ -1152,7 +1152,7 @@ http {
     ssl_conf_command SignatureAlgorithms ECDSA+SHA384;
     proxy_ssl_conf_command Groups MLKEM1024;
     proxy_ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;
-    proxy_ssl_conf_command MinProtocol TLSv1.3;
+    proxy_ssl_conf_command SignatureAlgorithms ECDSA+SHA384;
 
     resolver example.com 127.0.0.1 valid=10s ipv6=off;
     resolver_timeout 15s;

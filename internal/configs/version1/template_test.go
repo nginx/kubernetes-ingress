@@ -241,7 +241,7 @@ func TestExecuteMainTemplateRendersSSLConfigMapKeys(t *testing.T) {
 			cfg.ProxySSLConfCommands = []SSLConfCommand{
 				{Name: "Groups", Value: "MLKEM1024"},
 				{Name: "Ciphersuites", Value: "TLS_AES_256_GCM_SHA384"},
-				{Name: "MinProtocol", Value: "TLSv1.3"},
+				{Name: "SignatureAlgorithms", Value: "ECDSA+SHA384"},
 			}
 
 			buf := &bytes.Buffer{}
@@ -261,7 +261,7 @@ func TestExecuteMainTemplateRendersSSLConfigMapKeys(t *testing.T) {
 				"ssl_conf_command SignatureAlgorithms ECDSA+SHA384;",
 				"proxy_ssl_conf_command Groups MLKEM1024;",
 				"proxy_ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;",
-				"proxy_ssl_conf_command MinProtocol TLSv1.3;",
+				"proxy_ssl_conf_command SignatureAlgorithms ECDSA+SHA384;",
 			} {
 				if !strings.Contains(httpBlock, want) {
 					t.Errorf("http block missing %q:\n%s", want, httpBlock)

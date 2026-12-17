@@ -57,20 +57,20 @@ var (
 		"ffdhe8192": {},
 	}
 
+	// fipsUnsupportedTLSGroups are allowed groups that the OpenSSL 3.5.9 FIPS
+	// provider in the NIC FIPS images does not support. On those images NGINX
+	// fails to load a group list that names one of them without the '?' prefix.
+	fipsUnsupportedTLSGroups = map[string]struct{}{
+		"X25519": {},
+		"X448":   {},
+	}
+
 	validTLS13Ciphersuites = map[string]struct{}{
 		"TLS_AES_256_GCM_SHA384":       {},
 		"TLS_AES_128_GCM_SHA256":       {},
 		"TLS_CHACHA20_POLY1305_SHA256": {},
 		"TLS_AES_128_CCM_SHA256":       {},
 		"TLS_AES_128_CCM_8_SHA256":     {},
-	}
-
-	validOpenSSLProtocols = map[string]struct{}{
-		"None":    {},
-		"TLSv1":   {},
-		"TLSv1.1": {},
-		"TLSv1.2": {},
-		"TLSv1.3": {},
 	}
 
 	validSignatureAlgorithms = map[string]struct{}{
@@ -114,12 +114,19 @@ func ValidateSSLECDHCurve(value string) error {
 // group specification: '/'-separated preference tuples of ':'-separated group
 // entries, each with optional '?' and '*' prefixes (at most one of each per
 // entry, at most four '*'-prefixed entries in the entire list).
+//
+// So that one value works on every NIC image, X25519 and X448 need the '?'
+// prefix, which makes OpenSSL skip a group that no loaded provider supports,
+// and the list must name at least one other group. On the FIPS images NGINX
+// fails to load the list without the prefix, and without another group it
+// loads but every TLS handshake fails.
 func validateTLSGroupList(value string) error {
 	if value == "" {
 		return fmt.Errorf("must not be empty")
 	}
 
 	keyShares := 0
+	hasFIPSGroup := false
 	for _, tuple := range strings.Split(value, "/") {
 		if tuple == "" {
 			return fmt.Errorf("empty group tuple in %q", value)
@@ -128,40 +135,43 @@ func validateTLSGroupList(value string) error {
 			if entry == "" {
 				return fmt.Errorf("empty group entry in %q", value)
 			}
-
-			hasOptional := false
-			hasKeyShare := false
-			group := entry
-			for len(group) > 0 {
-				switch group[0] {
-				case '?':
-					if hasOptional {
-						return fmt.Errorf("duplicate '?' prefix in TLS group %q", entry)
-					}
-					hasOptional = true
-					group = group[1:]
-				case '*':
-					if hasKeyShare {
-						return fmt.Errorf("duplicate '*' prefix in TLS group %q", entry)
-					}
-					hasKeyShare = true
-					keyShares++
-					if keyShares > maxTLSKeyShares {
-						return fmt.Errorf("at most %d '*'-prefixed TLS key shares are allowed", maxTLSKeyShares)
-					}
-					group = group[1:]
-				default:
-					goto checkGroup
-				}
+			group, keyShare, err := validateTLSGroupEntry(entry)
+			if err != nil {
+				return err
 			}
-		checkGroup:
-			if _, ok := validTLSGroups[group]; !ok {
-				return fmt.Errorf("unsupported TLS group %q", entry)
+			if keyShare {
+				keyShares++
+			}
+			if _, ok := fipsUnsupportedTLSGroups[group]; !ok {
+				hasFIPSGroup = true
 			}
 		}
 	}
 
+	if keyShares > maxTLSKeyShares {
+		return fmt.Errorf("at most %d '*'-prefixed TLS key shares are allowed", maxTLSKeyShares)
+	}
+	if !hasFIPSGroup {
+		return fmt.Errorf("must include a TLS group other than X25519 and X448 because FIPS images do not support them")
+	}
 	return nil
+}
+
+// validateTLSGroupEntry validates one group list entry and returns the group
+// name without its prefixes and whether the entry has the '*' prefix.
+func validateTLSGroupEntry(entry string) (string, bool, error) {
+	group := strings.TrimLeft(entry, "?*")
+	prefixes := entry[:len(entry)-len(group)]
+	if strings.Count(prefixes, "?") > 1 || strings.Count(prefixes, "*") > 1 {
+		return "", false, fmt.Errorf("duplicate '?' or '*' prefix in TLS group %q", entry)
+	}
+	if _, ok := validTLSGroups[group]; !ok {
+		return "", false, fmt.Errorf("unsupported TLS group %q", entry)
+	}
+	if _, ok := fipsUnsupportedTLSGroups[group]; ok && !strings.Contains(prefixes, "?") {
+		return "", false, fmt.Errorf("TLS group %q needs the '?' prefix (?%s) because FIPS images do not support it", entry, entry)
+	}
+	return group, strings.Contains(prefixes, "*"), nil
 }
 
 // ParseSSLConfCommands parses and validates newline-separated OpenSSL
@@ -210,6 +220,9 @@ func parseSSLConfCommands(raw string, isProxy bool) ([]SSLConfCommand, error) {
 
 // validateSSLConfCommand validates a single case-sensitive OpenSSL 3.5
 // SSL_CONF_cmd (ssl/ssl_conf.c) name/value pair against the allowed v1 subset.
+// MinProtocol and MaxProtocol are not in the subset: NGINX applies
+// (proxy_)ssl_conf_command after (proxy_)ssl_protocols, so they would override
+// the ssl-protocols key and the protocols of EgressMTLS policies.
 func validateSSLConfCommand(name, value string, isProxy bool) error {
 	switch name {
 	case "Ciphersuites":
@@ -219,14 +232,6 @@ func validateSSLConfCommand(name, value string, isProxy bool) error {
 			return fmt.Errorf("command %q is not supported for ssl-conf-command", name)
 		}
 		return validateTLSGroupList(value)
-	case "MinProtocol", "MaxProtocol":
-		if !isProxy {
-			return fmt.Errorf("command %q is not supported for ssl-conf-command", name)
-		}
-		if _, ok := validOpenSSLProtocols[value]; !ok {
-			return fmt.Errorf("unsupported %s value %q", name, value)
-		}
-		return nil
 	case "SignatureAlgorithms":
 		return validateColonAllowlist(value, validSignatureAlgorithms, "signature algorithm")
 	case "ClientSignatureAlgorithms":

@@ -3605,10 +3605,8 @@ func TestParseConfigMap_SSLConfigMapKeys(t *testing.T) {
 				"ssl-conf-command": "Ciphersuites TLS_AES_256_GCM_SHA384\n" +
 					"SignatureAlgorithms ECDSA+SHA384:RSA-PSS+SHA256\n" +
 					"ClientSignatureAlgorithms ecdsa_secp384r1_sha384\n",
-				"proxy-ssl-conf-command": "Groups X25519MLKEM768:X25519\n" +
+				"proxy-ssl-conf-command": "Groups X25519MLKEM768:?X25519\n" +
 					"Curves P-256:P-384\n" +
-					"MinProtocol TLSv1.3\n" +
-					"MaxProtocol TLSv1.3\n" +
 					"Ciphersuites TLS_AES_256_GCM_SHA384\n" +
 					"SignatureAlgorithms ECDSA+SHA384\n",
 			},
@@ -3620,10 +3618,8 @@ func TestParseConfigMap_SSLConfigMapKeys(t *testing.T) {
 				{name: "ClientSignatureAlgorithms", value: "ecdsa_secp384r1_sha384"},
 			},
 			wantProxyCmds: []wantCmd{
-				{name: "Groups", value: "X25519MLKEM768:X25519"},
+				{name: "Groups", value: "X25519MLKEM768:?X25519"},
 				{name: "Curves", value: "P-256:P-384"},
-				{name: "MinProtocol", value: "TLSv1.3"},
-				{name: "MaxProtocol", value: "TLSv1.3"},
 				{name: "Ciphersuites", value: "TLS_AES_256_GCM_SHA384"},
 				{name: "SignatureAlgorithms", value: "ECDSA+SHA384"},
 			},
@@ -3647,7 +3643,7 @@ func TestParseConfigMap_SSLConfigMapKeys(t *testing.T) {
 		{
 			name: "5 key shares in ssl-ecdh-curve rejected",
 			data: map[string]string{
-				"ssl-ecdh-curve": "*X25519:*X448:*P-256:*P-384:*P-521",
+				"ssl-ecdh-curve": "?*X25519:?*X448:*P-256:*P-384:*P-521",
 			},
 			wantConfigOk:   false,
 			wantWarnSubstr: "invalid value for 'ssl-ecdh-curve'",
@@ -3693,9 +3689,9 @@ func TestParseConfigMap_SSLConfigMapKeys(t *testing.T) {
 			wantWarnSubstr: "ignoring all ssl-conf-command entries",
 		},
 		{
-			name: "proxy-ssl-conf-command rejects wrong-case MinProtocol all-or-nothing",
+			name: "proxy-ssl-conf-command rejects MinProtocol all-or-nothing",
 			data: map[string]string{
-				"proxy-ssl-conf-command": "Groups MLKEM1024\nMinProtocol tlsv1.3\n",
+				"proxy-ssl-conf-command": "Groups MLKEM1024\nMinProtocol TLSv1.3\n",
 			},
 			wantConfigOk:   false,
 			wantWarnSubstr: "ignoring all proxy-ssl-conf-command entries",

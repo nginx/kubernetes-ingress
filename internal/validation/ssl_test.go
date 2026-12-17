@@ -54,9 +54,7 @@ func TestValidateSSLECDHCurve(t *testing.T) {
 		"X25519MLKEM768",
 		"SecP256r1MLKEM768",
 		"SecP384r1MLKEM1024",
-		// Classical ECDHE
-		"X25519",
-		"X448",
+		// Classical ECDHE (X25519 and X448 need the '?' prefix, see below)
 		"P-256",
 		"prime256v1",
 		"secp256r1",
@@ -73,12 +71,19 @@ func TestValidateSSLECDHCurve(t *testing.T) {
 		"ffdhe6144",
 		"ffdhe8192",
 		// Tiered OpenSSL 3.5 syntax with prefixes
-		"X25519MLKEM768:X25519:P-256",
+		"X25519MLKEM768:?X25519:P-256",
 		"*SecP256r1MLKEM768:?X25519MLKEM768/P-256:P-384",
 		"?*X25519:*?P-256",
-		"*X25519:*X448:*P-256:*P-384",
-		"*X25519:*X448/*P-256:*P-384/P-521",
+		"?*X25519:*?X448:*P-256:*P-384",
+		"?*X25519:?*X448/*P-256:*P-384/P-521",
 		"?MLKEM1024",
+		// '?'-prefixed X25519 and X448 next to a group that FIPS images support,
+		// including tuples that FIPS images leave empty by skipping them
+		"?X25519:P-256",
+		"*?X448:P-384",
+		"?X25519/P-256",
+		"P-384/?X25519:?X448",
+		"X25519MLKEM768/?X25519:?X448/P-384",
 	}
 	for _, value := range accepted {
 		if err := ValidateSSLECDHCurve(value); err != nil {
@@ -111,27 +116,38 @@ func TestValidateSSLECDHCurve(t *testing.T) {
 		"auto:MLKEM1024",
 		"MLKEM1024:auto",
 		"auto/P-256",
-		":X25519",
-		"X25519:",
-		"X25519::P-256",
-		"/X25519",
-		"X25519/",
-		"X25519//P-256",
-		"X25519/:P-256",
-		"X25519:/P-256",
+		":MLKEM1024",
+		"MLKEM1024:",
+		"MLKEM1024::P-256",
+		"/MLKEM1024",
+		"MLKEM1024/",
+		"MLKEM1024//P-256",
+		"MLKEM1024/:P-256",
+		"MLKEM1024:/P-256",
 		// Invalid prefixes
 		"?",
 		"*",
 		"?*",
-		"??X25519",
-		"**X25519",
-		"?*?X25519",
-		"*?*X25519",
-		"-X25519",
+		"??X25519:P-256",
+		"**P-256",
+		"?*?X25519:P-256",
+		"*?*P-256",
+		"-P-256",
 		// More than 4 '*' key shares
-		"*X25519:*X448:*P-256:*P-384:*P-521",
-		"*X25519:*X448/*P-256:*P-384/*P-521",
-		"*X25519:*X448:*P-256:*P-384/?*P-521",
+		"?*X25519:?*X448:*P-256:*P-384:*P-521",
+		"?*X25519:?*X448/*P-256:*P-384/*P-521",
+		"?*X25519:?*X448:*P-256:*P-384/?*P-521",
+		// X25519 or X448 without the '?' prefix, which FIPS images fail to load
+		"X25519",
+		"X448",
+		"*X25519",
+		"X25519MLKEM768:X25519:P-256",
+		"P-256/X448",
+		// Only X25519 and X448, which FIPS images skip, so every handshake fails
+		"?X25519",
+		"?X448",
+		"?X25519:?X448",
+		"?*X25519/?*X448",
 		// NGINX injection / delimiter payloads
 		"MLKEM1024; return 500;",
 		"MLKEM1024{ }",
@@ -233,6 +249,7 @@ func TestParseSSLConfCommands(t *testing.T) {
 			// Commands disallowed in ssl-conf-command (proxy-ssl-conf-command only)
 			{name: "Groups disallowed in ssl-conf-command", raw: "Groups MLKEM1024"},
 			{name: "Curves disallowed in ssl-conf-command", raw: "Curves P-384"},
+			// Protocol limits that would override ssl_protocols
 			{name: "MinProtocol disallowed in ssl-conf-command", raw: "MinProtocol TLSv1.3"},
 			{name: "MaxProtocol disallowed in ssl-conf-command", raw: "MaxProtocol TLSv1.3"},
 			// Unknown & disallowed commands
@@ -291,22 +308,14 @@ func TestParseProxySSLConfCommands(t *testing.T) {
 	raw := "\n" +
 		"  Groups\t*SecP256r1MLKEM768:?X25519MLKEM768/P-256  \n" +
 		"Curves P-384:P-521\n" +
+		"Groups X25519MLKEM768:?X25519:P-256\n" +
 		"Ciphersuites TLS_AES_256_GCM_SHA384\n" +
-		"MinProtocol None\n" +
-		"MinProtocol TLSv1\n" +
-		"MinProtocol TLSv1.1\n" +
-		"MinProtocol TLSv1.2\n" +
-		"MaxProtocol TLSv1.3\n" +
 		"SignatureAlgorithms ECDSA+SHA384\n"
 	want := []SSLConfCommand{
 		{Name: "Groups", Value: "*SecP256r1MLKEM768:?X25519MLKEM768/P-256"},
 		{Name: "Curves", Value: "P-384:P-521"},
+		{Name: "Groups", Value: "X25519MLKEM768:?X25519:P-256"},
 		{Name: "Ciphersuites", Value: "TLS_AES_256_GCM_SHA384"},
-		{Name: "MinProtocol", Value: "None"},
-		{Name: "MinProtocol", Value: "TLSv1"},
-		{Name: "MinProtocol", Value: "TLSv1.1"},
-		{Name: "MinProtocol", Value: "TLSv1.2"},
-		{Name: "MaxProtocol", Value: "TLSv1.3"},
 		{Name: "SignatureAlgorithms", Value: "ECDSA+SHA384"},
 	}
 
@@ -326,10 +335,12 @@ func TestParseProxySSLConfCommands(t *testing.T) {
 		{name: "all-or-nothing with ClientSignatureAlgorithms", raw: "Groups MLKEM1024\nClientSignatureAlgorithms ECDSA+SHA256"},
 		{name: "Groups auto disallowed", raw: "Groups auto"},
 		{name: "Curves auto disallowed", raw: "Curves auto"},
-		{name: "Groups 5 key shares", raw: "Groups *X25519:*X448:*P-256:*P-384:*P-521"},
+		{name: "Groups 5 key shares", raw: "Groups ?*X25519:?*X448:*P-256:*P-384:*P-521"},
+		{name: "Groups X25519 without '?' prefix", raw: "Groups X25519MLKEM768:X25519"},
+		{name: "Curves only X25519 and X448", raw: "Curves ?X25519:?X448"},
 		{name: "wrong case group", raw: "Groups mlkem1024"},
-		{name: "wrong case MinProtocol", raw: "MinProtocol tlsv1.3"},
-		{name: "wrong case MaxProtocol", raw: "MaxProtocol TLSV1.3"},
+		{name: "MinProtocol overrides EgressMTLS protocols", raw: "MinProtocol TLSv1.3"},
+		{name: "MaxProtocol overrides EgressMTLS protocols", raw: "MaxProtocol TLSv1.2"},
 		{name: "mixed case SignatureAlgorithms digest", raw: "SignatureAlgorithms ECDSA+Sha256"},
 	}
 	for _, tc := range rejected {
