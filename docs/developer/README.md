@@ -8,3 +8,4 @@
 - [ConnectionLimit Policy](./connection-limit-policy-high-level-design.md)
 - [Flaky E2E Tests Plan](./e2e-flaky-tests.md)
 - [Offline Helm Schema Validation](./offline-helm-schema-high-level-design.md)
+- [JWT Claim Routing](./jwt-claim-routing-high-level-design.md)
