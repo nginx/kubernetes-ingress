@@ -147,7 +147,7 @@ Because the stages are decoupled and live in separate repos, a transient failure
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `ci.yml` | PR to `main`/`release-*`/`embargo/main`/`embargo/release-*`/`embargo/work-*`, merge_group, workflow_dispatch | Main CI orchestrator: checks + build + test. Images built here are **test** images pushed to the GCR dev registry. `Final CI Results` is the single required check in both repos |
-| `lint-format.yml` | PR to `main`/`embargo/main`/`embargo/release-*`/`embargo/work-*`, merge_group | Format & lint checks (gofumpt, goimports, golangci-lint, actionlint, markdownlint, yamllint, workflow gating validation) |
+| `lint-format.yml` | PR to `main`/`embargo/main`/`embargo/release-*`/`embargo/work-*`, merge_group | Format (`make format` must leave no diff), golangci-lint (new issues only), Python test-utility unit tests, actionlint plus the image-matrix validator, `helm lint`, markdownlint-cli2. yamllint and the workflow-gating validator are pre-commit hooks, run on PRs by pre-commit.ci |
 | `regression.yml` | Daily cron (03:00 UTC), manual dispatch | Multi-K8s-version regression matrix tests |
 | `single-image-regression.yml` | Manual dispatch | Runs Python e2e tests on a single image variant and K8s version |
 | `build-base-images.yml` | Weekday cron (04:30 UTC), manual (optional `push_images`) | Rebuilds all base images (alpine, debian, ubi) |
@@ -274,6 +274,30 @@ The `verify-codegen` job in `ci.yml` regenerates and then diffs a **specific pat
 | `make telemetry-schema` | `internal/telemetry` |
 
 Gaps to be aware of: `make update-crds` also rewrites `deploy/crds*.yaml` and `docs/crd/`, but neither path is diffed, so stale bundles merge silently. Snapshot golden files are not covered by `verify-codegen` either -- they fail in `unit-tests` instead.
+
+---
+
+## Reproducing a Failed Check Locally
+
+Run the same command the job runs before changing anything, and fix the first failure it shows.
+
+| Failed check | Run locally |
+| --- | --- |
+| `ci.yml` Verify generated code | `go mod tidy`, `make update-crds`, `make update-codegen`, `make update-helm-schema`, `make telemetry-schema`, each followed by `git diff --exit-code` on the paths in Generated-Artifact Gates and `charts/nginx-ingress/values.schema.json` |
+| `ci.yml` Unit Tests | `make secrets && make cover`. CI runs `make cover`, which adds `-race` to what `make test` runs, so a data race can fail CI and pass `make test` |
+| `ci.yml` Static Check | `make secrets`, then `staticcheck ./...` at the version pinned in the job |
+| `ci.yml` Vulnerability Check | `govulncheck ./...` |
+| `ci.yml` Helm Tests | Steps 2 to 4 of the `nic-verify` skill: build, kind, `helm install`, then `curl` through a port-forward |
+| `ci.yml` smoke tests | "Running Tests in Kind" in `tests/README.md`, with the marker from the failing row of `.github/data/matrix-smoke-*.json` |
+| `lint-format.yml` Format | `make format && git diff --exit-code` |
+| `lint-format.yml` Lint | `make lint` |
+| `lint-format.yml` Python Test Utils Unit Tests | `PYTHONPATH=tests python -m pytest --noconftest -m utils tests/suite/utils` |
+| `lint-format.yml` Actionlint | `actionlint -shellcheck ""`, then `.github/scripts/validate-image-matrices_test.sh` and `.github/scripts/validate-image-matrices.sh` |
+| `lint-format.yml` Chart Lint | `helm lint charts/nginx-ingress` |
+| `lint-format.yml` Markdown Lint | `markdownlint-cli2 "**/*.md"`. `.markdownlint-cli2.yaml` ignores `.github/**` and `docs/**` |
+| `pre-commit.ci - pr` | `pre-commit run --all-files`. pre-commit.ci skips the hooks in the `ci.skip` list of `.pre-commit-config.yaml` |
+
+When the local run passes but CI fails, compare the tool versions the job pins with yours before changing code.
 
 ---
 

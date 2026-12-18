@@ -83,6 +83,32 @@ A one-sided diff is a bug only when the feature is supposed to be shared. Never 
 
 ---
 
+## Regression Test First
+
+For a bug fix, write the test that exposes the bug before you change the code. The PR template's "How I tested" section asks you to name a test that fails without the fix.
+
+1. **Reproduce** the bug with the reporter's input, or with `nic-verify` when it only shows in a running cluster.
+2. **Pick the lowest layer that shows it:**
+
+   | Bug in | Test |
+   | --- | --- |
+   | Validation | A table case in `pkg/apis/configuration/validation/*_test.go` or `internal/k8s/validation_test.go`. A bug that let bad input through needs a negative case |
+   | Config generation | A case in the matching `internal/configs/*_test.go` that asserts on the generated struct |
+   | Template output | A snapshot fixture that renders the broken case. Regenerate once to record the wrong output, so the fix shows up as a golden-file diff |
+   | Controller behaviour that needs a cluster | A pytest in the area's `tests/suite/` file. The `nic-verify` reference files list the files and markers |
+
+3. **Watch it fail for the reported reason**, not because of a typo in the fixture.
+4. **Fix the code**, then run `make test`. The new test passes and nothing else changes.
+5. Keep the test in the same PR as the fix.
+
+Assert on what the user sees: the returned error, the rendered directive, the status or the response. A test that asserts which helper ran breaks on refactors and still misses the bug.
+
+## Runtime Verification
+
+Snapshot tests prove the rendered text. They can't show a directive that NGINX rejects at reload, or a request that routes to the wrong place. For template, config generation, controller and chart changes, also run the `nic-verify` skill. Its reference files list the examples to start from and the e2e markers for each area.
+
+---
+
 ## Go Unit Tests
 
 ### Table-Driven Tests (primary pattern)

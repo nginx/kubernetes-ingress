@@ -105,6 +105,21 @@ Plus images receive `$(PLUS_ARGS)`: `--secret id=nginx-repo.crt --secret id=ngin
 | `patched` | OS patches an existing image (`IMAGE_NAME`) |
 | `local-prebuilt`, `goreleaser-prebuilt` | Same as their counterparts but layered onto `PREBUILT_BASE_IMG` instead of rebuilding the OS stage |
 
+### Images for a Local kind Cluster
+
+`ARCH` defaults to `amd64`. On an arm64 host, such as Apple silicon, a default build crash-loops in kind with `exec format error`. Build for the node's architecture, with a new tag each time, so the node never keeps an old image under a reused tag:
+
+```sh
+make debian-image PREFIX=local/nginx-ingress TAG=verify-$(date +%Y%m%d%H%M%S) ARCH=$(docker version --format '{{.Server.Arch}}')
+```
+
+- `TARGET=local` (the default) compiles on the host and needs Go. `TARGET=container` compiles inside Docker.
+- Load the image the way CI's `helm-tests` job does: `docker save <image> | docker exec -i <cluster>-control-plane ctr --namespace=k8s.io images import -`. Then install with `controller.image.pullPolicy=Never`, so a missing image fails instead of pulling a published one.
+- The controller's first log line prints `Commit` and `DirtyState`. Check them to confirm the pod runs your build.
+- Plus builds read `nginx-repo.crt` and `nginx-repo.key` from the repository root as build secrets. `.gitignore` covers `*.crt`, `*.key` and `*.jwt`; never commit or print them.
+
+The full install and evidence steps are in the `nic-verify` skill.
+
 ---
 
 ## Key Build Args

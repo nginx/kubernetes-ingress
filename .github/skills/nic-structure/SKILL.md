@@ -256,3 +256,40 @@ type Policy struct {
 - **Warnings**: `map[runtime.Object][]string` in `internal/configs/warnings.go`
 - **validationResults**: `isError bool` + `warnings []string`. When `isError = true`, policy dispatcher returns `ErrorReturn: {Code: 500}`
 - **Validation errors**: Kubernetes `field.ErrorList` from `k8s.io/apimachinery/pkg/util/validation/field`
+
+### Status and Events
+
+How each outcome reaches users (`internal/k8s/controller.go`, `processProblems()` and the `update*StatusAndEvents()` functions; event reasons in `internal/logger/events.go`):
+
+| Outcome | State | Event reason |
+| --- | --- | --- |
+| Applied cleanly | `Valid` | `AddedOrUpdated` |
+| Applied with config warnings, such as a missing or invalid Policy | `Warning` | `AddedOrUpdatedWithWarning` |
+| Config or reload failed | `Invalid` | `AddedOrUpdatedWithError` |
+| Validation failure | `Invalid` | `Rejected` |
+| Lost a host or listener to an older resource, or names a listener that doesn't exist | `Warning` | `Rejected` |
+| VirtualServerRoute with no valid VirtualServer | `Warning` | `NoVirtualServerFound` |
+
+Ingress has no `status.state`: read its events. Only the leader writes status (`-enable-leader-election`).
+
+---
+
+## Explaining How a Feature Works
+
+For a "how does X work?" question, trace the feature through the pipeline above and answer from code you read, not from names.
+
+1. Find where the user sets it: a field in `pkg/apis/configuration/v1/types.go`, an annotation constant in `internal/configs/annotations.go`, a ConfigMap key in `internal/configs/configmaps.go`, or a flag in `cmd/nginx-ingress/flags.go`.
+2. Follow it layer by layer: validation, the sync handler and `configuration.go`, the extended resource, config generation (`generatePolicies()` for policies), the template struct, both `.tmpl` files of the OSS/Plus pair, then reload and status.
+3. For a feature that spans several layers, trace the layers in parallel (controller, validation, config generation, templates and reload) and merge the findings.
+4. Say what you couldn't trace. A gap is part of the answer; don't fill it with a guess.
+
+Structure the answer as:
+
+- **What it does**: two or three sentences on the behaviour and why NIC has it
+- **Types and functions**: the ones that matter, with file paths
+- **Path**: from the user's input to the rendered directive, one step per layer
+- **Where to change it**: the files a change touches, including the sibling template, the v1/v2 counterpart and the chart
+- **Surprises**: defaults, edition differences, and behaviour a newcomer would get wrong
+- **Open questions**: what the code didn't settle
+
+When the answer depends on what NGINX does at runtime, confirm it with `nic-verify` instead of reasoning from the template.
