@@ -2954,6 +2954,11 @@ func (lbc *LoadBalancerController) syncSecret(task task) {
 	}
 
 	if specialApplied && specialUpdate.reload == specialReloadAllConfigs {
+		if !lbc.isNginxReady {
+			nl.Debugf(l, "Skipping full config update for special Secret %v because the pod is not ready yet", key)
+			lbc.enqueuePoliciesUsingPLMStorage(key)
+			return
+		}
 		// updateAllConfigs regenerates every regular resource and performs one reload.
 		lbc.updateAllConfigs()
 		lbc.enqueuePoliciesUsingPLMStorage(key)
