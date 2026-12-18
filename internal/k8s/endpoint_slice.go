@@ -5,6 +5,7 @@ import (
 	"reflect"
 
 	discovery_v1 "k8s.io/api/discovery/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 
 	configs "github.com/nginx/kubernetes-ingress/internal/configs"
@@ -46,7 +47,13 @@ func createEndpointSliceHandlers(lbc *LoadBalancerController) cache.ResourceEven
 
 // addEndpointSliceHandler adds the handler for EndpointSlices to the controller
 func (nsi *namespacedInformer) addEndpointSliceHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.sharedInformerFactory.Discovery().V1().EndpointSlices().Informer()
+	informer, err := newCoreInformer(nsi, nsi.sharedInformerFactory, &discovery_v1.EndpointSlice{}, discovery_v1.Resource("endpointslices"), nil,
+		func(c kubernetes.Interface, ns string) resourceListWatcher[*discovery_v1.EndpointSliceList] {
+			return c.DiscoveryV1().EndpointSlices(ns)
+		})
+	if err != nil {
+		return err
+	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
 		return fmt.Errorf("failed to add EndpointSlice event handler: %w", err)
 	}
