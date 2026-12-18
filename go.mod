@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cert-manager/cert-manager v1.21.3
-	github.com/dlclark/regexp2/v2 v2.14.0
+	github.com/dlclark/regexp2/v2 v2.15.0
 	github.com/gkampitakis/go-snaps v0.5.26
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/go-cmp v0.7.0
