@@ -4,8 +4,8 @@ from suite.utils.resources_utils import (
     IC_SELECTOR,
     get_events,
     get_events_for_object,
-    get_file_contents,
     get_first_pod_name,
+    get_ic_file_contents,
     get_nginx_template_conf,
     get_pods_amount,
     get_vs_nginx_template_conf,
@@ -343,7 +343,7 @@ class TestVirtualServerConfigMapNoTls:
         )
         expected_values = get_configmap_fields_from_yaml(data_file)
         wait_before_test(1)
-        step_5_config = get_file_contents(
+        step_5_config = get_ic_file_contents(
             kube_apis.v1, config_path, ic_pod_name, ingress_controller_prerequisites.namespace
         )
         step_5_events = get_events(kube_apis.v1, virtual_server_setup.namespace)
@@ -359,7 +359,7 @@ class TestVirtualServerConfigMapNoTls:
         )
         unexpected_values = get_configmap_fields_from_yaml(data_file_invalid)
         wait_before_test(1)
-        step_6_config = get_file_contents(
+        step_6_config = get_ic_file_contents(
             kube_apis.v1, config_path, ic_pod_name, ingress_controller_prerequisites.namespace
         )
         step_6_events = get_events(kube_apis.v1, virtual_server_setup.namespace)
@@ -376,7 +376,7 @@ class TestVirtualServerConfigMapNoTls:
             data_file,
         )
         wait_before_test(1)
-        step_7_config = get_file_contents(
+        step_7_config = get_ic_file_contents(
             kube_apis.v1, config_path, ic_pod_name, ingress_controller_prerequisites.namespace
         )
         step_7_events = get_events(kube_apis.v1, virtual_server_setup.namespace)

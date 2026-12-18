@@ -14,6 +14,7 @@ import (
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 	nic_glog "github.com/nginx/kubernetes-ingress/internal/logger/glog"
 	"github.com/nginx/kubernetes-ingress/internal/logger/levels"
+	"github.com/nginx/kubernetes-ingress/internal/nginx"
 	"github.com/stretchr/testify/assert"
 	apps_v1 "k8s.io/api/apps/v1"
 	api_v1 "k8s.io/api/core/v1"
@@ -618,6 +619,38 @@ func TestGetControllerTopology(t *testing.T) {
 			if got := len(clientset.Actions()); got != test.wantActions {
 				t.Errorf("getControllerTopology() made %d API calls, want %d", got, test.wantActions)
 			}
+		})
+	}
+}
+
+func TestStartChildProcessesEnablesOnlyStartedAppProtectProcesses(t *testing.T) {
+	// Not parallel: the test sets package-level flags.
+	defer func(ap, ipi bool) { *appProtect, *appProtectIPIntelligence = ap, ipi }(*appProtect, *appProtectIPIntelligence)
+
+	tests := []struct {
+		name           string
+		appProtect     bool
+		v5             bool
+		ipIntelligence bool
+		wantPlugin     bool
+		wantIPRepd     bool
+	}{
+		{name: "no WAF"},
+		{name: "WAF v4", appProtect: true, wantPlugin: true},
+		{name: "WAF v4 with IP Intelligence", appProtect: true, ipIntelligence: true, wantPlugin: true, wantIPRepd: true},
+		{name: "WAF v5", appProtect: true, v5: true},
+		{name: "WAF v5 with IP Intelligence", appProtect: true, v5: true, ipIntelligence: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			*appProtect, *appProtectIPIntelligence = tc.appProtect, tc.ipIntelligence
+
+			cp := startChildProcesses(nginx.NewFakeManager("/etc/nginx"), tc.v5)
+
+			assert.Equal(t, tc.wantPlugin, cp.aPPluginEnable, "aPPluginEnable")
+			assert.Equal(t, tc.wantPlugin, cp.aPPluginDone != nil, "aPPluginDone set")
+			assert.Equal(t, tc.wantIPRepd, cp.ipRepdEnable, "ipRepdEnable")
+			assert.Equal(t, tc.wantIPRepd, cp.ipRepdDone != nil, "ipRepdDone set")
 		})
 	}
 }

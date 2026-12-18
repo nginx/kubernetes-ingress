@@ -27,6 +27,13 @@ ARG DOCKER_REGISTRY=docker.io
 
 ARG UBI10_PACKAGES_IMAGE=${GHCR_REGISTRY}/nginx/dependencies/nginx-ubi:ubi10@sha256:94dafbf3beec35c54010009aade5ef2c290bc396ce2ca4a494974f26f2fe1898
 
+# Ubuntu Chisel images (the chisel-* targets): the Ubuntu releases NGINX's packages are installed on, and the chisel-releases
+# commit for each. App Protect DoS has no Ubuntu 26.04 packages, so the DoS images use 24.04.
+ARG CHISEL_UBUNTU_2604_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+ARG CHISEL_UBUNTU_2404_IMAGE=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+ARG CHISEL_RELEASES_2604_REF=2e07b7ce5cf1dbbb69416d4582763044575e5511
+ARG CHISEL_RELEASES_2404_REF=c4cf1e9df3801c8df1e5714f386a599e0e50cb20
+
 
 ############################################# External dependency images #############################################
 FROM ${DOCKER_REGISTRY}/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS golang-builder
@@ -94,6 +101,8 @@ ADD --link --chown=101:0 --chmod=0755 build/scripts/agent.sh agent.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/f5-repo.sh f5-repo.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/ubi-setup.sh ubi-setup.sh
 ADD --link --chown=101:0 --chmod=0755 build/scripts/ubi-clean.sh ubi-clean.sh
+ADD --link --chown=101:0 --chmod=0755 build/scripts/chisel-rootfs.sh chisel-rootfs.sh
+ADD --link --chown=101:0 --chmod=0755 build/scripts/openssl-fips.sh openssl-fips.sh
 
 # Startup is non-deterministic between NGINX Plus reporting usage and licence reporter initialising. This
 # is a workaround to attribute the installation to nic even if licence reporter isn't ready yet.
@@ -1027,6 +1036,205 @@ RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode
 	&& agent.sh
 
 
+############################################# Ubuntu Chisel — OpenSSL FIPS provider for the FIPS images #############################################
+# OpenSSL 3.5.9's FIPS provider has FIPS 140-3 certificate #5586 and includes ML-KEM and ML-DSA. It's built from the release
+# tarball as its security policy describes, on the image's Ubuntu release: openssl-fips-2404 is the same build for the DoS
+# images. The tarball is extracted on the build platform.
+FROM --platform=$BUILDPLATFORM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_2604_IMAGE} AS openssl-fips-source
+ADD --checksum=sha256:603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz /tmp/openssl.tar.gz
+RUN mkdir /openssl && tar -xzf /tmp/openssl.tar.gz -C /openssl --strip-components=1
+
+
+FROM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_2604_IMAGE} AS openssl-fips
+RUN apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y gcc libc6-dev make perl \
+	&& rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=openssl-fips-source,src=/openssl,target=/openssl,rw \
+	cd /openssl \
+	&& ./Configure enable-fips --libdir=lib \
+	&& make -j"$(nproc)" \
+	&& make install_fips DESTDIR=/fips
+
+
+FROM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_2404_IMAGE} AS openssl-fips-2404
+RUN apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y gcc libc6-dev make perl \
+	&& rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=openssl-fips-source,src=/openssl,target=/openssl,rw \
+	cd /openssl \
+	&& ./Configure enable-fips --libdir=lib \
+	&& make -j"$(nproc)" \
+	&& make install_fips DESTDIR=/fips
+
+
+############################################# Ubuntu Chisel — Ubuntu package stages #############################################
+# Throwaway stages that install NGINX's packages with apt. Nothing ships from them: the common stage and a local, container or
+# goreleaser stage add NIC as they do for the other images, then a chisel-rootfs-* stage copies the files of NGINX's packages
+# and NIC into a root filesystem that Chisel cuts from Ubuntu's archives. They don't reuse the Debian NIC image stages above.
+# The -fips stages add OpenSSL's FIPS provider, see build/scripts/openssl-fips.sh.
+# Used as: BUILD_OS=chisel-ubuntu | chisel-ubuntu-plus | chisel-ubuntu-plus-nap-v5-agent | chisel-ubuntu-plus-nap-dos
+#          | chisel-ubuntu-plus-fips | chisel-ubuntu-plus-nap-v5-fips-agent | chisel-ubuntu-plus-nap-dos-fips
+FROM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_2604_IMAGE} AS chisel-ubuntu-base
+
+RUN --mount=type=bind,from=nginx-files,src=nginx_signing.key,target=/tmp/nginx_signing.key \
+	apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y ca-certificates gpg libcap2-bin \
+	&& groupadd --system --gid 101 nginx \
+	&& useradd --system --gid nginx --no-create-home --home-dir /nonexistent --comment "nginx user" --shell /bin/false --uid 101 nginx \
+	&& gpg --dearmor -o /usr/share/keyrings/nginx-archive-keyring.gpg /tmp/nginx_signing.key \
+	&& rm -rf /var/lib/apt/lists/*
+
+
+FROM chisel-ubuntu-base AS chisel-ubuntu
+ARG OSS_PACKAGE_REPO
+ARG NGINX_OSS_VERSION
+ARG AGENT_V3_VERSION
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644,required=false \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644,required=false \
+	--mount=type=bind,from=nginx-files,src=agent.sh,target=/usr/local/bin/agent.sh \
+	. /etc/os-release \
+	&& printf '%s\n' \
+		"deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${OSS_PACKAGE_REPO}/nginx/mainline/ubuntu ${VERSION_CODENAME} nginx" \
+		"deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${OSS_PACKAGE_REPO}/nginx-agent/ubuntu ${VERSION_CODENAME} agent" \
+		> /etc/apt/sources.list.d/nginx.list \
+	&& if [ -s /etc/ssl/nginx/nginx-repo.crt ]; then \
+		printf 'Acquire::https::%s::SslCert "/etc/ssl/nginx/nginx-repo.crt";\nAcquire::https::%s::SslKey "/etc/ssl/nginx/nginx-repo.key";\n' \
+			"${OSS_PACKAGE_REPO}" "${OSS_PACKAGE_REPO}" > /etc/apt/apt.conf.d/90oss-nginx; \
+	fi \
+	&& printf 'Package: *\nPin: origin %s\nPin-Priority: 900\n' "${OSS_PACKAGE_REPO}" > /etc/apt/preferences.d/99nginx \
+	&& apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y \
+		nginx=${NGINX_OSS_VERSION}* \
+		nginx-module-njs=${NGINX_OSS_VERSION}* \
+		nginx-module-otel=${NGINX_OSS_VERSION}* \
+		nginx-module-xslt=${NGINX_OSS_VERSION}* \
+		nginx-module-geoip=${NGINX_OSS_VERSION}* \
+		nginx-module-acme=${NGINX_OSS_VERSION}* \
+		nginx-module-image-filter=${NGINX_OSS_VERSION}* \
+		nginx-agent=${AGENT_V3_VERSION}* \
+	&& agent.sh \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/nginx.list /etc/apt/preferences.d/99nginx /etc/apt/apt.conf.d/90oss-nginx
+
+
+FROM chisel-ubuntu-base AS chisel-ubuntu-plus
+ARG NGINX_PLUS_VERSION
+ARG PLUS_PACKAGE_REPO
+ARG OSS_PACKAGE_REPO
+ARG AGENT_V3_VERSION
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644 \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644 \
+	--mount=type=bind,from=nginx-files,src=90pkgs-nginx,target=/etc/apt/apt.conf.d/90pkgs-nginx \
+	--mount=type=bind,from=nginx-files,src=tracking.info,target=/tmp/tracking.info \
+	--mount=type=bind,from=nginx-files,src=agent.sh,target=/usr/local/bin/agent.sh \
+	. /etc/os-release \
+	&& printf '%s\n' \
+		"deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${PLUS_PACKAGE_REPO}/plus/${NGINX_PLUS_VERSION}/ubuntu ${VERSION_CODENAME} nginx-plus" \
+		"deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${OSS_PACKAGE_REPO}/nginx-agent/ubuntu ${VERSION_CODENAME} agent" \
+		> /etc/apt/sources.list.d/nginx-plus.list \
+	&& apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y \
+		nginx-plus nginx-plus-module-njs nginx-plus-module-otel nginx-plus-module-fips-check nginx-agent=${AGENT_V3_VERSION}* \
+	&& mkdir -p /etc/nginx/reporting \
+	&& cp /tmp/tracking.info /etc/nginx/reporting/tracking.info \
+	&& agent.sh \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/nginx-plus.list
+
+
+FROM chisel-ubuntu-plus AS chisel-ubuntu-plus-nap-v5-agent
+ARG WAF_PACKAGE_REPO
+ARG NAP_WAF_VERSION
+ARG NAP_WAF_PLUGIN_VERSION
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644 \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644 \
+	--mount=type=bind,from=nginx-files,src=90pkgs-nginx,target=/etc/apt/apt.conf.d/90pkgs-nginx \
+	--mount=type=bind,from=nginx-files,src=nap-waf.sh,target=/usr/local/bin/nap-waf.sh \
+	. /etc/os-release \
+	&& echo "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${WAF_PACKAGE_REPO}/app-protect-x-plus/ubuntu ${VERSION_CODENAME} nginx-plus" \
+		> /etc/apt/sources.list.d/app-protect.list \
+	&& apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y \
+		app-protect-module-plus=${NAP_WAF_VERSION}* \
+		nginx-plus-module-appprotect=${NAP_WAF_VERSION}* \
+		app-protect-plugin=${NAP_WAF_PLUGIN_VERSION}* \
+	&& nap-waf.sh \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/app-protect.list
+
+
+# App Protect DoS has no Ubuntu 26.04 packages, so the DoS images repeat chisel-ubuntu-base and chisel-ubuntu-plus on 24.04.
+FROM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_2404_IMAGE} AS chisel-ubuntu-2404-base
+
+RUN --mount=type=bind,from=nginx-files,src=nginx_signing.key,target=/tmp/nginx_signing.key \
+	apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y ca-certificates gpg libcap2-bin \
+	&& groupadd --system --gid 101 nginx \
+	&& useradd --system --gid nginx --no-create-home --home-dir /nonexistent --comment "nginx user" --shell /bin/false --uid 101 nginx \
+	&& gpg --dearmor -o /usr/share/keyrings/nginx-archive-keyring.gpg /tmp/nginx_signing.key \
+	&& rm -rf /var/lib/apt/lists/*
+
+
+FROM chisel-ubuntu-2404-base AS chisel-ubuntu-2404-plus
+ARG NGINX_PLUS_VERSION
+ARG PLUS_PACKAGE_REPO
+ARG OSS_PACKAGE_REPO
+ARG AGENT_V3_VERSION
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644 \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644 \
+	--mount=type=bind,from=nginx-files,src=90pkgs-nginx,target=/etc/apt/apt.conf.d/90pkgs-nginx \
+	--mount=type=bind,from=nginx-files,src=tracking.info,target=/tmp/tracking.info \
+	--mount=type=bind,from=nginx-files,src=agent.sh,target=/usr/local/bin/agent.sh \
+	. /etc/os-release \
+	&& printf '%s\n' \
+		"deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${PLUS_PACKAGE_REPO}/plus/${NGINX_PLUS_VERSION}/ubuntu ${VERSION_CODENAME} nginx-plus" \
+		"deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${OSS_PACKAGE_REPO}/nginx-agent/ubuntu ${VERSION_CODENAME} agent" \
+		> /etc/apt/sources.list.d/nginx-plus.list \
+	&& apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y \
+		nginx-plus nginx-plus-module-njs nginx-plus-module-otel nginx-plus-module-fips-check nginx-agent=${AGENT_V3_VERSION}* \
+	&& mkdir -p /etc/nginx/reporting \
+	&& cp /tmp/tracking.info /etc/nginx/reporting/tracking.info \
+	&& agent.sh \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/nginx-plus.list
+
+
+FROM chisel-ubuntu-2404-plus AS chisel-ubuntu-plus-nap-dos
+ARG DOS_PACKAGE_REPO
+ARG NGINX_PLUS_VERSION
+
+RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644 \
+	--mount=type=secret,id=nginx-repo.key,dst=/etc/ssl/nginx/nginx-repo.key,mode=0644 \
+	--mount=type=bind,from=nginx-files,src=90pkgs-nginx,target=/etc/apt/apt.conf.d/90pkgs-nginx \
+	--mount=type=bind,from=nginx-files,src=nap-dos.sh,target=/usr/local/bin/nap-dos.sh \
+	. /etc/os-release \
+	&& echo "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://${DOS_PACKAGE_REPO}/app-protect-dos/${NGINX_PLUS_VERSION}/ubuntu ${VERSION_CODENAME} nginx-plus" \
+		> /etc/apt/sources.list.d/app-protect-dos.list \
+	&& apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y app-protect-dos nginx-plus-module-appprotectdos \
+	&& nap-dos.sh \
+	&& rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/app-protect-dos.list
+
+
+FROM chisel-ubuntu-plus AS chisel-ubuntu-plus-fips
+RUN --mount=type=bind,from=openssl-fips,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
+
+
+FROM chisel-ubuntu-plus-nap-v5-agent AS chisel-ubuntu-plus-nap-v5-fips-agent
+RUN --mount=type=bind,from=openssl-fips,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
+
+
+FROM chisel-ubuntu-plus-nap-dos AS chisel-ubuntu-plus-nap-dos-fips
+RUN --mount=type=bind,from=openssl-fips-2404,src=/fips,target=/tmp/fips \
+	--mount=type=bind,from=nginx-files,src=openssl-fips.sh,target=/usr/local/bin/openssl-fips.sh \
+	openssl-fips.sh /tmp/fips
+
+
 ############################################# common — final shared configuration for all image variants #############################################
 FROM ${BUILD_OS} AS common
 
@@ -1044,6 +1252,7 @@ ARG F5_DEBIAN_SECURITY_REPO
 
 ENV BUILD_OS=${BUILD_OS}
 
+# patch-os.sh has no Ubuntu support; Chisel cuts the Ubuntu files of the chisel-* images from the archive's current packages.
 RUN --mount=type=bind,target=/code \
 	--mount=type=bind,from=nginx-files,src=common.sh,target=/usr/local/bin/common.sh \
 	--mount=type=bind,from=nginx-files,src=patch-os.sh,target=/usr/local/bin/patch-os.sh \
@@ -1051,7 +1260,7 @@ RUN --mount=type=bind,target=/code \
 	--mount=type=secret,id=f5-repo-user,env=F5_REPO_USER,required=false \
 	--mount=type=secret,id=f5-repo-token,env=F5_REPO_TOKEN,required=false \
 	f5-repo.sh setup \
-	&& patch-os.sh \
+	&& if [ -n "${BUILD_OS##chisel-*}" ]; then patch-os.sh; fi \
 	&& f5-repo.sh restore \
 	&& common.sh
 
@@ -1245,3 +1454,117 @@ FROM common AS download
 LABEL org.nginx.kic.image.build.version="binaries"
 
 COPY --link --from=kic --chown=101:0 /nginx-ingress /
+
+
+############################################# chisel-rootfs-tools — Chisel and chisel-releases for the chisel-rootfs-* stages #############################################
+# Runs on the build platform: chisel cut --arch fetches the target's packages, and chisel-rootfs.sh only reads the target
+# stage's files. Chisel and chisel-releases are Canonical's, unmodified and pinned. /chisel-releases has a checkout per
+# Ubuntu release, and chisel-rootfs.sh uses the one for the package stage's release.
+FROM --platform=$BUILDPLATFORM ${DOCKER_REGISTRY}/library/${CHISEL_UBUNTU_2604_IMAGE} AS chisel-rootfs-tools
+ARG BUILDARCH
+ARG CHISEL_RELEASES_2604_REF
+ARG CHISEL_RELEASES_2404_REF
+ARG CHISEL_VERSION=v1.5.1
+# sha384 of chisel_${CHISEL_VERSION}_linux_<arch>.tar.gz, as published with the release
+ARG CHISEL_SHA384_AMD64=89612f46de83e850aae11fca26a32a22cc2964891f2cc538211b906787d2b83e4496fa203a5074e06a9932f1fbe84a73
+ARG CHISEL_SHA384_ARM64=5beb26c4ce29741493e7481139742b1af1b087eab043d102313d9a5caaf665169678db4c980a62098376841220f15577
+
+RUN apt-get update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --no-install-suggests -y binutils ca-certificates libcap2-bin zstd \
+	&& rm -rf /var/lib/apt/lists/*
+ADD https://github.com/canonical/chisel/releases/download/${CHISEL_VERSION}/chisel_${CHISEL_VERSION}_linux_${BUILDARCH}.tar.gz /tmp/chisel.tar.gz
+RUN case "${BUILDARCH}" in \
+		amd64) sum=${CHISEL_SHA384_AMD64} ;; \
+		arm64) sum=${CHISEL_SHA384_ARM64} ;; \
+		*) echo "no chisel checksum for ${BUILDARCH}" && exit 1 ;; \
+	esac \
+	&& printf '%s  /tmp/chisel.tar.gz\n' "${sum}" > /tmp/chisel.tar.gz.sha384 \
+	&& sha384sum -c /tmp/chisel.tar.gz.sha384 \
+	&& tar -xzf /tmp/chisel.tar.gz -C /usr/local/bin chisel \
+	&& rm /tmp/chisel.tar.gz /tmp/chisel.tar.gz.sha384
+ADD https://github.com/canonical/chisel-releases.git#${CHISEL_RELEASES_2604_REF} /chisel-releases/ubuntu-26.04
+ADD https://github.com/canonical/chisel-releases.git#${CHISEL_RELEASES_2404_REF} /chisel-releases/ubuntu-24.04
+
+
+############################################# chisel-rootfs-* — the image's root filesystem #############################################
+# The chisel-rootfs-* stages read the local, container, goreleaser or goreleaser-prebuilt stage, which hold one of the
+# package stages above (BUILD_OS), common.sh's setup, and NIC with its file capability.
+FROM chisel-rootfs-tools AS chisel-rootfs-local
+ARG TARGETARCH
+RUN --mount=type=bind,from=local,target=/src \
+	--mount=type=bind,from=nginx-files,src=chisel-rootfs.sh,target=/usr/local/bin/chisel-rootfs.sh \
+	--mount=type=cache,target=/root/.cache/chisel,sharing=locked \
+	ARCH=${TARGETARCH} chisel-rootfs.sh /src /chisel-releases /rootfs
+
+
+FROM chisel-rootfs-tools AS chisel-rootfs-container
+ARG TARGETARCH
+RUN --mount=type=bind,from=container,target=/src \
+	--mount=type=bind,from=nginx-files,src=chisel-rootfs.sh,target=/usr/local/bin/chisel-rootfs.sh \
+	--mount=type=cache,target=/root/.cache/chisel,sharing=locked \
+	ARCH=${TARGETARCH} chisel-rootfs.sh /src /chisel-releases /rootfs
+
+
+FROM chisel-rootfs-tools AS chisel-rootfs-goreleaser
+ARG TARGETARCH
+RUN --mount=type=bind,from=goreleaser,target=/src \
+	--mount=type=bind,from=nginx-files,src=chisel-rootfs.sh,target=/usr/local/bin/chisel-rootfs.sh \
+	--mount=type=cache,target=/root/.cache/chisel,sharing=locked \
+	ARCH=${TARGETARCH} chisel-rootfs.sh /src /chisel-releases /rootfs
+
+
+FROM chisel-rootfs-tools AS chisel-rootfs-goreleaser-prebuilt
+ARG TARGETARCH
+RUN --mount=type=bind,from=goreleaser-prebuilt,target=/src \
+	--mount=type=bind,from=nginx-files,src=chisel-rootfs.sh,target=/usr/local/bin/chisel-rootfs.sh \
+	--mount=type=cache,target=/root/.cache/chisel,sharing=locked \
+	ARCH=${TARGETARCH} chisel-rootfs.sh /src /chisel-releases /rootfs
+
+
+############################################# chisel-common — final shared configuration for the chisel-* targets #############################################
+# No base image: each chisel-* target adds the root filesystem a chisel-rootfs-* stage built, Ubuntu slices cut by Chisel
+# plus NGINX's packages and NIC; no shell, no package manager
+FROM scratch AS chisel-common
+ARG BUILD_OS
+ARG IC_VERSION
+ARG TARGETPLATFORM
+
+ENV BUILD_OS=${BUILD_OS}
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+WORKDIR /
+EXPOSE 80 443
+
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/nginx-ingress"]
+# 101 is nginx
+USER 101
+
+LABEL org.opencontainers.image.version="${IC_VERSION}" \
+	org.opencontainers.image.documentation=https://docs.nginx.com/nginx-ingress-controller \
+	org.opencontainers.image.vendor="NGINX Inc <kubernetes@nginx.com>" \
+	org.nginx.kic.image.build.target="${TARGETPLATFORM}" \
+	org.nginx.kic.image.build.os="${BUILD_OS}"
+
+
+############################################# chisel-* — NIC on an Ubuntu root filesystem cut by Chisel #############################################
+# The counterparts of the local, container, goreleaser and goreleaser-prebuilt targets, selected the same way with TARGET.
+# CI builds chisel-goreleaser, or chisel-goreleaser-prebuilt on a base image built from the common target.
+FROM chisel-common AS chisel-local
+LABEL org.nginx.kic.image.build.version="local"
+COPY --link --from=chisel-rootfs-local /rootfs/ /
+
+
+FROM chisel-common AS chisel-container
+LABEL org.nginx.kic.image.build.version="container"
+COPY --link --from=chisel-rootfs-container /rootfs/ /
+
+
+FROM chisel-common AS chisel-goreleaser
+LABEL org.nginx.kic.image.build.version="goreleaser"
+COPY --link --from=chisel-rootfs-goreleaser /rootfs/ /
+
+
+FROM chisel-common AS chisel-goreleaser-prebuilt
+LABEL org.nginx.kic.image.build.version="goreleaser"
+COPY --link --from=chisel-rootfs-goreleaser-prebuilt /rootfs/ /

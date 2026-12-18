@@ -17,6 +17,13 @@
       "image": "nginx-ic/nginx-ingress",
       "platforms": "linux/arm64, linux/amd64",
       "tag_suffix": "-ubi"
+    },
+    {
+      "build_os": "chisel-ubuntu",
+      "image": "nginx-ic/nginx-ingress",
+      "platforms": "linux/arm64, linux/amd64",
+      "target": "chisel-goreleaser",
+      "tag_suffix": "-chisel"
     }
   ]
 }

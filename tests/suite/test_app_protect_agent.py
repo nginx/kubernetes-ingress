@@ -1,7 +1,7 @@
 import pytest
 from kubernetes.stream import stream
 from settings import TEST_DATA
-from suite.utils.resources_utils import IC_SELECTOR, get_file_contents, get_first_pod_name, wait_before_test
+from suite.utils.resources_utils import IC_SELECTOR, get_first_pod_name, get_ic_file_contents, wait_before_test
 
 
 @pytest.mark.skip_for_nginx_oss
@@ -56,7 +56,7 @@ class TestAppProtectAgentV2:
             expected_config = f.read().strip()
 
         # Get the actual config file content from the pod
-        config_contents = get_file_contents(
+        config_contents = get_ic_file_contents(
             kube_apis.v1, "/etc/nginx-agent/nginx-agent.conf", pod_name, ingress_controller_prerequisites.namespace
         )
 
