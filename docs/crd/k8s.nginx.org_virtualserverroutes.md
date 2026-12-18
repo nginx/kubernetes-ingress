@@ -94,6 +94,8 @@ The `.spec` object supports the following fields:
 | `subroutes[].matches[].conditions[].argument` | `string` | The name of an argument. Must consist of alphanumeric characters or _. |
 | `subroutes[].matches[].conditions[].cookie` | `string` | The name of a cookie. Must consist of alphanumeric characters or _. |
 | `subroutes[].matches[].conditions[].header` | `string` | The name of a header. Must consist of alphanumeric characters or -. |
+| `subroutes[].matches[].conditions[].jwtClaim` | `string` | The path of a JWT claim. Nested claims are separated by ".", for example realm_access.roles. The claim is read from the token after it is validated by the JWT policy of the route. Requires NGINX Plus and a JWT policy. |
+| `subroutes[].matches[].conditions[].jwtHeader` | `string` | The name of a JWT JOSE header, for example kid. The header is read from the token after it is validated by the JWT policy of the route. Requires NGINX Plus and a JWT policy. |
 | `subroutes[].matches[].conditions[].value` | `string` | The value to match the condition against. |
 | `subroutes[].matches[].conditions[].variable` | `string` | The name of an NGINX variable. Must start with $. |
 | `subroutes[].matches[].splits` | `array` | The splits configuration for traffic splitting. Must include at least 2 splits. |
