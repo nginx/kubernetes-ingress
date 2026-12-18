@@ -1,0 +1,27 @@
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: backend1-route
+spec:
+  host: virtual-server.example.com
+  upstreams:
+  - name: backend2
+    service: backend2-svc
+    port: 80
+  subroutes:
+  - path: "/backend1"
+    policies:
+    - name: jwt-routing
+    matches:
+    - conditions:
+      - jwtHeader: kid
+        value: "0001"
+      - variable: $jwt_claim_sub
+        value: alice
+      action:
+        return:
+          code: 200
+          type: text/plain
+          body: "hello alice"
+    action:
+      pass: backend2
