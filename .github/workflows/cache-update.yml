@@ -56,7 +56,7 @@ jobs:
       base-image-md5: ${{ needs.checks.outputs.docker_md5 }}
       authenticated: false
       tag: "edge"
-      branch: ${{ github.ref }}
+      branch: ${{ github.sha }}
       write-to-cache: true
     permissions:
       contents: read
@@ -85,7 +85,7 @@ jobs:
       base-image-md5: ${{ needs.checks.outputs.docker_md5 }}
       authenticated: false
       tag: "edge"
-      branch: ${{ github.ref }}
+      branch: ${{ github.sha }}
       write-to-cache: true
     permissions:
       contents: read
@@ -113,7 +113,7 @@ jobs:
       nap-modules: ${{ matrix.nap_modules }}
       authenticated: false
       tag: "edge"
-      branch: ${{ github.ref }}
+      branch: ${{ github.sha }}
       write-to-cache: true
     permissions:
       contents: read

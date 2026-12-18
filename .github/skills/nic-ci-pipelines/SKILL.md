@@ -20,7 +20,7 @@ Consequences:
 - `release-publish.yml` / `release-publish-lts.yml` are **public-repo only**. They never run `docker build`; `oss-release.yml` and `plus-release.yml` copy image manifests with `skopeo` from `source_registry` (default `docker-mgmt-test.nginx.com`) to the public targets.
 - The public repo still builds images **for PR/CI testing** (`ci.yml` -> `build-artifacts.yml`) and again on merge (`image-promotion.yml` calls `build-artifacts.yml` with `force: true` before tagging `edge`/`stable`). Both push to the GCR dev registry -- they are test artifacts, not release artifacts.
 - A publish failure is retryable on its own -- nothing needs rebuilding because the images already exist in the staging registry.
-- **PR CI runs in both repos from the same files.** `ci.yml` and `lint-format.yml` trigger on PRs into `embargo/security-fixes*` and `embargo/security-fixes-work/**` as well, and their jobs use the dual-repo gate. There are no `mirror-*.yml` copies: the embargo branches carry no CI-specific commits on top of `main`, `release-5.8` and `release-2026-lts`. The internal repo has no `push` trigger, so syncing a base branch into it starts no CI run.
+- **PR CI runs in both repos from the same files.** `ci.yml` and `lint-format.yml` trigger on PRs into the internal embargo branches as well, and their jobs use the dual-repo gate. `embargo/main` (internal default branch), `embargo/release-5.8` and `embargo/release-2026-lts` collect security fixes for `main`, `release-5.8` and `release-2026-lts`; fixes are developed on `embargo/work-*` branches. There are no `mirror-*.yml` copies: the embargo branches carry no CI-specific commits on top of their public counterparts. The internal repo has no `push` trigger, so syncing a base branch into it starts no CI run.
 
 ### Dual-repo Variables
 
@@ -31,8 +31,19 @@ Workflows read repository variables instead of branching on `github.repository`,
 | `vars.RUNNER` | `ubuntu-26.04` | `aw-ubuntu-24.04-amd64` | `runs-on` of every CI job |
 | `vars.RELEASE_RUNNER` | `ubuntu-24.04-amd64` | `aw-ubuntu-24.04-amd64` | `runs-on` of release-adjacent jobs (`pull-nap-images.yml`) |
 | `vars.TEST_RUNNER_REGISTRY` | `ghcr.io/nginx/kubernetes-ingress` | GCR dev registry | `test-runner` image registry (`build-test-image.yml`, `resolve-test-runner`) |
+| `vars.F5_RELEASE_REGISTRY` | -- | set (`<host>/<repo>`) | Push target of `push-f5-registry.yml`; the job fails fast when unset |
+| `vars.F5_REPO_HOST` | -- (**must stay unset**, at repo and org level) | set (bare host, no `/artifactory`) | Switches on every Artifactory step in `build-oss.yml`/`build-plus.yml`/`build-base-images.yml`: Vault credentials, F5 registry login, `f5-repo-*` build secrets, leak check. Unset means the public package repos |
+| `vars.F5_REPOS` | -- | `remote` or `virtual` | Mirror set used by PR, merge-group, scheduled and release builds, and by manual runs left on the `variable` default; unset means `remote` |
+| `vars.F5_REMOTE_<OS>_REPO`, `vars.F5_VIRTUAL_<OS>_REPO` | -- | set | Artifactory repo names, `<OS>` = `ALPINE`, `DEBIAN`, `DEBIAN_SECURITY`, `UBI`, `EPEL`, `FEDORA`. They feed the `F5_<OS>_REPO` build args. A missing one fails authenticated builds with `F5_<OS>_REPO must be set` |
 | `vars.IS_PUBLIC` | `true` | `false` | SARIF upload target in `security-scan` (GitHub code scanning vs Azure blob). Compared against an explicit value, so unset uploads nowhere |
 | `vars.MIRROR_SYNC_BRANCHES`, `vars.MIRROR_SYNC_REQUEST_ISSUE_NUMBER` | -- | set | `cve-publish.yml` branch mappings and request issue |
+
+**F5 mirror selection** (`remote` vs `virtual` repos):
+
+- `ci.yml`, `build-base-images.yml` and `release-prep*.yml` have an `f5_repos` dispatch input (`variable` default, `remote`, `virtual`). `variable` defers to `vars.F5_REPOS`; `remote`/`virtual` override it for one run, e.g. testing virtual repos without touching the variable other PRs use. Callers resolve it as `inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS` (empty on non-dispatch events, so the variable wins). Set `force: true` as well, or cached base images skip the Dockerfile. In `build-base-images.yml` use `push_images: false` when testing, or the run overwrites the shared base-image tags.
+- Build args use `(inputs.f5-repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_<OS>_REPO || vars.F5_REMOTE_<OS>_REPO`. The `|| vars.F5_REPOS` is required: `build-artifacts.yml` always passes `f5-repos` on, even as `""`, and a called workflow's `default` only applies when the caller omits the input, so a default alone never sees the variable. Keep `build-oss.yml` and `build-plus.yml` identical.
+- **Public repo and fork PRs never use Artifactory**: every step is gated on `vars.F5_REPO_HOST != ''` (and `inputs.authenticated`), and `f5-repo.sh` exits early without a token. Never set `F5_REPO_HOST` where the public repo can read it.
+- Changing the mirror names or `F5_REPOS` affects every open PR, because variables are shared across branches. A branch that predates the `f5-repo.sh` key handling fails on virtual Alpine/Debian repos until it rebases.
 
 ### Composite Actions (`.github/actions/`)
 
@@ -56,6 +67,7 @@ The file header of each action documents its contract (inputs, required `permiss
      build-artifacts.yml                  oss-release.yml   (skopeo copy)
      push-prep-images  --> docker-mgmt-test.nginx.com --> GCR / Docker Hub / ECR Public / Quay / GHCR / NGINX Registry
      stage-helm-chart  --> oci://docker-mgmt-test...  --> publish-helm.yml (Helm repo + GHCR)
+     push-f5-registry  --> F5 registry (images + chart; non-blocking leaf job)
      binaries (SBOM, Cosign)                            certify-openshift-images (Pyxis)
      azure-upload      --> Azure blob                   operator (dispatch nginx-ingress-helm-operator/sync-chart.yml)
                                                         release-gate -> tag -> release-assets -> github-release
@@ -89,6 +101,7 @@ release-prep.yml (dispatchable Stage 1: Creation)      [INTERNAL repo only]
   -> build-artifacts.yml (reusable)   <- the only release image build
   -> push-prep-images -> stages images in docker-mgmt-test.nginx.com
   -> stage-helm-chart -> stages Helm chart in oci://docker-mgmt-test.nginx.com/nginx-ic/helm
+  -> push-f5-registry -> push-f5-registry.yml copies images + chart to vars.F5_RELEASE_REGISTRY (nothing depends on it)
   -> binaries -> generates SBOM (Syft), signs (Cosign), creates tarballs
   -> azure-upload -> uploads signed tarballs to Azure blob storage
 
@@ -133,8 +146,8 @@ Because the stages are decoupled and live in separate repos, a transient failure
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `ci.yml` | PR to `main`/`release-*`/`embargo/security-fixes*`, merge_group, workflow_dispatch | Main CI orchestrator: checks + build + test. Images built here are **test** images pushed to the GCR dev registry. `Final CI Results` is the single required check in both repos |
-| `lint-format.yml` | PR to `main`/`embargo/security-fixes*`, merge_group | Format & lint checks (gofumpt, goimports, golangci-lint, actionlint, markdownlint, yamllint, workflow gating validation) |
+| `ci.yml` | PR to `main`/`release-*`/`embargo/main`/`embargo/release-*`/`embargo/work-*`, merge_group, workflow_dispatch | Main CI orchestrator: checks + build + test. Images built here are **test** images pushed to the GCR dev registry. `Final CI Results` is the single required check in both repos |
+| `lint-format.yml` | PR to `main`/`embargo/main`/`embargo/release-*`/`embargo/work-*`, merge_group | Format (`make format` must leave no diff), golangci-lint (new issues only), Python test-utility unit tests, actionlint plus the image-matrix validator, `helm lint`, markdownlint-cli2. yamllint and the workflow-gating validator are pre-commit hooks, run on PRs by pre-commit.ci |
 | `regression.yml` | Daily cron (03:00 UTC), manual dispatch | Multi-K8s-version regression matrix tests |
 | `single-image-regression.yml` | Manual dispatch | Runs Python e2e tests on a single image variant and K8s version |
 | `build-base-images.yml` | Weekday cron (04:30 UTC), manual (optional `push_images`) | Rebuilds all base images (alpine, debian, ubi) |
@@ -146,6 +159,7 @@ Because the stages are decoupled and live in separate repos, a transient failure
 | Workflow | Repo | Trigger | Purpose |
 | --- | --- | --- | --- |
 | `release-prep.yml` | internal | Manual dispatch | Stage 1: build artifacts, stage images and Helm chart in test registry (`docker-mgmt-test.nginx.com`), sign binaries, upload tarballs to Azure blob storage |
+| `push-f5-registry.yml` | internal | Manual dispatch, workflow_call | Copies prepped images (skopeo) and the staged Helm chart from `docker-mgmt-test.nginx.com` to `vars.F5_RELEASE_REGISTRY`. Called by `release-prep*.yml` as a non-blocking leaf job; dispatch it directly to retry. Has no `concurrency` block (a callee sharing the caller's group deadlocks) |
 | `release-publish.yml` | public | Manual dispatch | Stage 2: copy staged images to public registries, publish Helm chart, certify UBI images, dispatch operator sync PR, create git tag, upload release assets, close milestone, publish GitHub release, dispatch NKP catalog PR |
 | `release-prep-lts.yml` | internal | Manual dispatch | LTS Stage 1: build LTS Plus images & binaries, stage in test registry, sign binaries, upload tarballs to Azure blob storage |
 | `release-publish-lts.yml` | public | Manual dispatch | LTS Stage 2: copy staged LTS Plus images to public registries, publish LTS Helm chart (`nginx-ingress-lts`), create git tag, attach release assets, close milestone, publish GitHub release |
@@ -176,7 +190,8 @@ Because the stages are decoupled and live in separate repos, a transient failure
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `codeql-analysis.yml` | Push, PR, merge_group | GitHub CodeQL security analysis |
-| `cve-publish.yml` | Issue comment (`/request-mirror-sync <target>`, `/approve-mirror-sync`) | **Internal repo only.** Syncs embargoed fixes to the public repo. `/request-mirror-sync` on the request issue opens a permission-track PR (metadata HMAC-signed with `mirror-sync-hmac-key` from the NIC vault, not the GitHub App key); `/approve-mirror-sync` on that PR by a writer applies the patches and opens the public PRs. `issue_comment` workflows run from the default branch (`embargo/security-fixes`) only |
+| `cve-publish.yml` | Issue comment (`/request-mirror-sync <target>`, `/approve-mirror-sync`) | **Internal repo only.** Syncs embargoed fixes to the public repo. `/request-mirror-sync` on the request issue opens a permission-track PR (metadata HMAC-signed with `mirror-sync-hmac-key` from the NIC vault, not the GitHub App key); `/approve-mirror-sync` on that PR by a writer applies the patches and opens the public PRs. `issue_comment` workflows run from the default branch (`embargo/main`) only |
+| `embargo-sync.yml` | Manual dispatch (`target`: a public branch or `all`) | **Internal repo only.** For each `vars.MIRROR_SYNC_BRANCHES` mapping, pushes `embargo/work-sync-<branch>` (public branch with the embargo branch merged in) and opens a PR into the embargo branch with the `nginx-bot-nic-create-pr-app` token so CI runs. Conflicts open as a draft PR from the bare public branch; resolve on that branch. Skips mappings that are already up to date or still have an open sync PR |
 | `scorecards.yml` | Weekly cron (Sun 20:43 UTC), push to `main` | OpenSSF Scorecards security scanning |
 | `dependency-review.yml` | PR to `main`/`release-*`, merge_group | GitHub Dependency Review for PRs |
 | `certify-ubi-image.yml` | Manual dispatch, called | Red Hat UBI certification for OpenShift (Pyxis) |
@@ -259,6 +274,30 @@ The `verify-codegen` job in `ci.yml` regenerates and then diffs a **specific pat
 | `make telemetry-schema` | `internal/telemetry` |
 
 Gaps to be aware of: `make update-crds` also rewrites `deploy/crds*.yaml` and `docs/crd/`, but neither path is diffed, so stale bundles merge silently. Snapshot golden files are not covered by `verify-codegen` either -- they fail in `unit-tests` instead.
+
+---
+
+## Reproducing a Failed Check Locally
+
+Run the same command the job runs before changing anything, and fix the first failure it shows.
+
+| Failed check | Run locally |
+| --- | --- |
+| `ci.yml` Verify generated code | `go mod tidy`, `make update-crds`, `make update-codegen`, `make update-helm-schema`, `make telemetry-schema`, each followed by `git diff --exit-code` on the paths in Generated-Artifact Gates and `charts/nginx-ingress/values.schema.json` |
+| `ci.yml` Unit Tests | `make secrets && make cover`. CI runs `make cover`, which adds `-race` to what `make test` runs, so a data race can fail CI and pass `make test` |
+| `ci.yml` Static Check | `make secrets`, then `staticcheck ./...` at the version pinned in the job |
+| `ci.yml` Vulnerability Check | `govulncheck ./...` |
+| `ci.yml` Helm Tests | Steps 2 to 4 of the `nic-verify` skill: build, kind, `helm install`, then `curl` through a port-forward |
+| `ci.yml` smoke tests | "Running Tests in Kind" in `tests/README.md`, with the marker from the failing row of `.github/data/matrix-smoke-*.json` |
+| `lint-format.yml` Format | `make format && git diff --exit-code` |
+| `lint-format.yml` Lint | `make lint` |
+| `lint-format.yml` Python Test Utils Unit Tests | `PYTHONPATH=tests python -m pytest --noconftest -m utils tests/suite/utils` |
+| `lint-format.yml` Actionlint | `actionlint -shellcheck ""`, then `.github/scripts/validate-image-matrices_test.sh` and `.github/scripts/validate-image-matrices.sh` |
+| `lint-format.yml` Chart Lint | `helm lint charts/nginx-ingress` |
+| `lint-format.yml` Markdown Lint | `markdownlint-cli2 "**/*.md"`. `.markdownlint-cli2.yaml` ignores `.github/**` and `docs/**` |
+| `pre-commit.ci - pr` | `pre-commit run --all-files`. pre-commit.ci skips the hooks in the `ci.skip` list of `.pre-commit-config.yaml` |
+
+When the local run passes but CI fails, compare the tool versions the job pins with yours before changing code.
 
 ---
 

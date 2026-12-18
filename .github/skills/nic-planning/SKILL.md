@@ -12,7 +12,7 @@ description: 'Task planning and approach strategy for NIC. Use when starting any
 3. **Identify security impact** — Does this change:
    - Accept new external/untrusted input? → Requires input validation at the trust boundary
    - Touch credential or secret paths? → Requires human review
-   - Generate config from user data? → Must pass through `containsDangerousChars()`
+   - Generate config from user data? → Must pass through `ContainsDangerousChars()`
    - Change RBAC or access control? → Requires security review
 4. **Identify affected layers** — Determine which architectural layers are touched:
    - Data Model (`pkg/apis/configuration/v1/types.go`)
@@ -23,7 +23,7 @@ description: 'Task planning and approach strategy for NIC. Use when starting any
    - Process Management (`internal/nginx/`)
    - Helm Chart (`charts/nginx-ingress/`)
 5. **Check invariants** — Review the Key Invariants section in AGENTS.md:
-   - Security: `containsDangerousChars()` on user strings reaching NGINX config
+   - Security: `ContainsDangerousChars()` on user strings reaching NGINX config
    - Codegen: Never edit `zz_generated.deepcopy.go` manually
    - Templates: Update BOTH OSS and Plus variants for shared directives; Plus-only directives go in the Plus template only
    - CRD fields: Every new field needs kubebuilder markers + validation + template + tests
@@ -33,13 +33,14 @@ description: 'Task planning and approach strategy for NIC. Use when starting any
    - Snapshot tests for template output
    - Helm tests if chart changes
    - Integration tests if behaviour changes
-7. **Produce a plan** — State your approach before coding. List files to change in order. Include what this change must NOT break.
+   - A cluster run with `nic-verify` if rendered config, controller behaviour or the chart changes. Snapshots can't show a directive that NGINX rejects at reload
+7. **Produce a plan** — State your approach before coding. List files to change in order. Include what this change must NOT break. For medium and large scope, write it down as described in Plan Documents.
 
 ## Layer Impact Checklist
 
 For any change, ask:
 
-- [ ] Does it accept new external input? → Add validation with `containsDangerousChars()` or appropriate sanitizer
+- [ ] Does it accept new external input? → Add validation with `ContainsDangerousChars()` or appropriate sanitizer
 - [ ] Does it touch `types.go`? → Run `make update-codegen` then `make update-crds`
 - [ ] Does it add a template directive? → Update BOTH `nginx.ingress.tmpl` AND `nginx-plus.ingress.tmpl` (or v2 equivalents) if the directive is shared; Plus-only directives go in the Plus template alone
 - [ ] Does it add a CRD field? → Add kubebuilder markers, validation, template struct, rendering, tests
@@ -47,6 +48,7 @@ For any change, ask:
 - [ ] Does it affect config generation? → Add a snapshot fixture that exercises the change, then run `make test-update-snaps`
 - [ ] Does it change telemetry data types? → Run `make telemetry-schema`
 - [ ] Does user-controlled data reach NGINX config? → Verify sanitization path exists and is tested
+- [ ] Does it change what NGINX does at runtime? → Plan a `nic-verify` cluster run, per edition the change touches
 
 ## Definition of Done
 
@@ -61,6 +63,8 @@ Do not report a task as complete until every applicable box is ticked. These are
 | Added/changed imports | `go mod tidy` | `go.mod` / `go.sum` clean |
 | Edited chart templates or values | testdata + helmunit case | `charts/tests/__snapshots__/` diff is non-empty |
 | Added a pytest marker | Registered in `pyproject.toml` | Suite runs under `--strict-markers` |
+| Changed rendered config, controller behaviour or the chart | `nic-verify` cluster run | Every applicable row of its evidence checklist passes, and the PR's "How I tested" section shows the commands and results |
+| Changed user-visible behaviour in an area with a `nic-verify` reference file | Update that file | The file matches the new behaviour |
 | Any of the above | `make test` then `make lint` | Both pass |
 
 **Snapshot rule:** regenerating without adding a fixture produces an empty diff, which is a *silent failure*, not a success. If `make test-update-snaps` changes nothing after a template edit, you have not tested the feature.
@@ -73,6 +77,13 @@ Do not report a task as complete until every applicable box is ticked. These are
 | Small | Single layer, <50 lines, no API change | Brief plan → implement → test |
 | Medium | 2-3 layers, new field or annotation | Detailed plan → implement layer by layer → test each |
 | Large | New subsystem, new policy type, cross-cutting | Write plan document → get approval → implement in stages |
+
+## Plan Documents
+
+- **Where**: proposals that need a team decision go in `docs/proposals/<topic>.md` and start with a `Status:` line. Designs for approved work go in `docs/developer/`, as `<feature>-high-level-design.md`, `<feature>-lld.md` or `<feature>-plan.md`.
+- **What**: the problem, goals and non-goals, the design for each affected layer, acceptance criteria, risks and open questions. Record every option you rejected and why, as the Decisions section of `docs/proposals/external-dns-v0.21-compatibility.md` does, so reviewers don't reopen it.
+- **Phases**: each phase merges on its own and holds one behaviour change with its tests. Follow the ordering rules below: types and codegen first, then the layers that consume them. A phase that needs a second unrelated change is two phases.
+- **Verification per phase**: name the unit, negative and snapshot tests that prove it, and the `nic-verify` checks for any phase that changes rendered config, controller behaviour or the chart.
 
 ## Common Planning Mistakes
 
@@ -87,6 +98,7 @@ Do not report a task as complete until every applicable box is ticked. These are
 - Assuming a directive exists or behaves a certain way without checking <https://nginx.org/en/docs/> -- verify NGINX semantics before wiring a template
 - Not identifying where untrusted input enters — a new CRD field IS user input that reaches NGINX config
 - Skipping negative tests — only testing the happy path leaves injection vectors undiscovered
+- Calling a config change done on unit and snapshot tests alone — a wrong-context directive renders fine and only fails at reload, which only a `nic-verify` run shows
 
 ## Ordering Rules for Multi-Layer Changes
 

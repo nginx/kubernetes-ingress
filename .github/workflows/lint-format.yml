@@ -4,8 +4,9 @@ on:
   pull_request:
     branches:
       - main
-      - embargo/security-fixes*
-      - embargo/security-fixes-work/**
+      - embargo/main
+      - embargo/release-*
+      - embargo/work-*
     paths-ignore:
       - .github/permissions-tracking.md
   merge_group:
@@ -66,7 +67,7 @@ jobs:
       - name: Lint Code
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.15.0
+          version: v2.16.0
           only-new-issues: true
 
   python-unit:
@@ -117,7 +118,7 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2 # renovate: datasource=github-releases depName=helm/helm
+          version: v4.3.3 # renovate: datasource=github-releases depName=helm/helm
 
       - name: Lint chart
         run: helm lint charts/nginx-ingress

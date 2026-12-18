@@ -52,6 +52,7 @@ In the same comment, without failing the gate, call out:
 
 - Changes under `.github/workflows/`, `.github/actions/`, `.github/scripts/`, `build/`, `hack/` or the `Makefile`. `/approve-pipeline-run` copies fork code to an in-repo branch whose CI runs with repository secrets, so a maintainer must read those lines before approving.
 - Changes to reviewer instructions: `.github/copilot-instructions.md` (also `AGENTS.md` and `CLAUDE.md`), `.github/instructions/`, `.github/skills/` (also `.agents/skills/` and `.claude/skills/`) or `.github/prompts/`. Copilot reads these from the pull request branch, so state that this review ran on the pull request's own copy of the rules and needs a maintainer review against `main`.
+- A change to generated NGINX config or controller behaviour whose description shows no run against a controller: no request, resource status or rendered directive. Point to the steps in `.github/skills/nic-verify/SKILL.md` and say that maintainers may run them before merging.
 
 Link <https://github.com/nginx/kubernetes-ingress/blob/main/CONTRIBUTING.md#open-a-pull-request> for the issue rule and <https://github.com/nginx/kubernetes-ingress/blob/main/CONTRIBUTING.md#using-ai-tools> for the description, testing and AI assistance rules.
 
@@ -67,7 +68,7 @@ These companions belong to the same change. Never flag them as scope creep:
 | A `.tmpl` file or template struct | The OSS or Plus sibling, the v1 or v2 counterpart when the feature applies to both, fixtures, `__snapshots__` |
 | `charts/nginx-ingress/values.yaml` | `values.schema.json`, chart testdata, helmunit cases and snapshots, the deployment, daemonset and statefulset templates |
 | Telemetry data types | Regenerated `internal/telemetry/*_generated.go` and `data.avdl` |
-| Any behaviour change | Its tests, new markers in `pyproject.toml`, docs and examples for the same feature, the `go.mod` and `go.sum` lines it needs |
+| Any behaviour change | Its tests, new markers in `pyproject.toml`, docs and examples for the same feature, the matching `.github/skills/nic-verify/references/` file, the `go.mod` and `go.sum` lines it needs |
 
 Signs of more than one change:
 

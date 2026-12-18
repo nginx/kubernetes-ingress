@@ -118,12 +118,21 @@ Directory: `tests/suite/`
 - Use `@pytest.mark.policies` and `@pytest.mark.policies_<feature>` markers
 - Register the new marker in `pyproject.toml` -- pytest runs with `--strict-markers`
 
+## Step 14: Prove it in a cluster
+
+Run the `nic-verify` skill with `references/policies.md`, on the edition or editions the policy supports:
+
+- Attach the policy at every level it supports: VirtualServer `spec.policies`, a route's `policies`, a VirtualServerRoute subroute, and an Ingress through `nginx.org/policies` (or `nginx.com/policies`). Each attachment renders the directives in the expected `server` or `location` block.
+- Send a request the policy allows and one it refuses, and check the status code each gets.
+- Reference a missing policy: the resource shows `Warning` and the affected location returns `500`. Apply an invalid one: the Policy shows `Invalid` with a `Rejected` event.
+- If the policy needs a new flag, Helm value or Secret, add it to `references/policies.md` in the same PR.
+
 ---
 
 ## Gotchas
 
 - **Never** skip `make update-codegen` after changing `types.go` -- the build will fail with missing DeepCopy methods
-- **Never** use raw user strings in NGINX config without `containsDangerousChars()` validation
+- **Never** use raw user strings in NGINX config without `ContainsDangerousChars()` validation
 - Both OSS and Plus templates must be updated for policies available to both editions -- they are separate files, each with its own snapshot entries. Plus-only policies (OIDC, WAF) belong in the Plus templates only
 - A policy that reaches a template but has no snapshot fixture ships with zero rendered-output coverage
 - `make update-crds` also refreshes `deploy/crds*.yaml` and `docs/crd/`; `charts/nginx-ingress/crds` is a symlink to `config/crd/bases/`
