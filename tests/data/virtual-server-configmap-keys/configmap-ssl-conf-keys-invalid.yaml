@@ -1,0 +1,14 @@
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: nginx-config
+  namespace: nginx-ingress
+data:
+  ssl-protocols: "TLSv1.3"
+  ssl-ecdh-curve: "X25519MLKEM768:NotAGroup"
+  ssl-conf-command: |
+    Ciphersuites TLS_AES_256_GCM_SHA384
+    SignatureAlgorithms ECDSA+Sha256
+  proxy-ssl-conf-command: |
+    Groups MLKEM1024
+    ClientSignatureAlgorithms ECDSA+SHA256

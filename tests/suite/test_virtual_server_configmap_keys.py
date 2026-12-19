@@ -1,7 +1,14 @@
+import socket
+import ssl
+import time
+
 import pytest
 from settings import DEPLOYMENTS, TEST_DATA
+from suite.utils.custom_assertions import assert_event_and_get_count, wait_for_event_count_increases
 from suite.utils.resources_utils import (
     IC_SELECTOR,
+    create_secret_from_yaml,
+    delete_secret,
     get_events,
     get_events_for_object,
     get_file_contents,
@@ -9,11 +16,12 @@ from suite.utils.resources_utils import (
     get_nginx_template_conf,
     get_pods_amount,
     get_vs_nginx_template_conf,
+    is_secret_present,
     replace_configmap_from_yaml,
     wait_before_test,
     wait_for_event,
 )
-from suite.utils.yaml_utils import get_configmap_fields_from_yaml
+from suite.utils.yaml_utils import get_configmap_fields_from_yaml, get_name_from_yaml
 
 
 def assert_update_events_emitted(virtual_server_setup, new_list, previous_list, expected_amount):
@@ -142,6 +150,42 @@ def assert_defaults_of_ssl_keys(config, main_config):
     assert "listen 443 ssl;" in config
     assert "http2 on;" not in main_config
     assert "http2 on;" not in config
+
+
+def negotiate_tls13_cipher(ip_address, host, port, expected_cipher=None, retries=15, interval=1):
+    """Connect over TLS 1.3 and return the negotiated cipher name, retrying across NGINX reloads."""
+    last_err = None
+    last_cipher = None
+    ip = ip_address.strip("[]")
+    for _ in range(retries):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        try:
+            with socket.create_connection((ip, port), timeout=5) as conn:
+                with ctx.wrap_socket(conn, server_hostname=host) as sock:
+                    cipher_name = sock.cipher()[0]
+                    last_cipher = cipher_name
+                    if expected_cipher is None or cipher_name == expected_cipher:
+                        return cipher_name
+        except (OSError, ssl.SSLError) as err:
+            last_err = err
+        time.sleep(interval)
+    if last_cipher is not None:
+        return last_cipher
+    raise AssertionError(f"TLS 1.3 handshake to {ip}:{port} ({host}) failed after {retries} retries: {last_err}")
+
+
+def wait_for_nginx_conf_containing(v1, ic_namespace, ic_pod_name, expected, retries=30, interval=1):
+    """Poll nginx.conf until it contains expected and return the last read, so callers still assert on it."""
+    config = get_nginx_template_conf(v1, ic_namespace, ic_pod_name)
+    for _ in range(retries):
+        if expected in config:
+            break
+        time.sleep(interval)
+        config = get_nginx_template_conf(v1, ic_namespace, ic_pod_name)
+    return config
 
 
 def assert_event(event_list, event_type, reason, message_substring):
@@ -518,3 +562,127 @@ class TestVirtualServerConfigMapWithTls:
             "UpdatedWithError",
             f"ConfigMap {configmap_namespace}/{configmap_name} updated with errors. Ignoring invalid values",
         )
+
+    def test_ssl_conf_command_and_ecdh_curve(
+        self,
+        kube_apis,
+        ingress_controller_prerequisites,
+        crd_ingress_controller,
+        virtual_server_setup,
+        clean_up,
+    ):
+        ic_pod_name = get_first_pod_name(kube_apis.v1, ingress_controller_prerequisites.namespace, IC_SELECTOR)
+        configmap_name = ingress_controller_prerequisites.config_map["metadata"]["name"]
+        configmap_namespace = ingress_controller_prerequisites.config_map["metadata"]["namespace"]
+        secret_path = f"{TEST_DATA}/virtual-server-tls/tls-secret.yaml"
+        secret_name = get_name_from_yaml(secret_path)
+        updated_ok_text = f"ConfigMap {configmap_namespace}/{configmap_name} updated without error"
+        updated_err_text = (
+            f"ConfigMap {configmap_namespace}/{configmap_name} updated with errors. Ignoring invalid values"
+        )
+
+        create_secret_from_yaml(kube_apis.v1, virtual_server_setup.namespace, secret_path)
+        try:
+            print("Step 1: update ConfigMap with valid ssl-ecdh-curve, ssl-conf-command, and proxy-ssl-conf-command")
+            initial_ok_count = assert_event_and_get_count(
+                updated_ok_text, get_events(kube_apis.v1, configmap_namespace)
+            )
+            replace_configmap_from_yaml(
+                kube_apis.v1,
+                configmap_name,
+                configmap_namespace,
+                f"{TEST_DATA}/virtual-server-configmap-keys/configmap-ssl-conf-keys.yaml",
+            )
+            wait_for_event_count_increases(kube_apis, updated_ok_text, initial_ok_count, configmap_namespace)
+
+            # clean_up from the previous test restores nginx-config without waiting, and that restore emits the
+            # same event, so the event count can increase before these keys reach nginx.conf.
+            main_config = wait_for_nginx_conf_containing(
+                kube_apis.v1,
+                ingress_controller_prerequisites.namespace,
+                ic_pod_name,
+                "ssl_ecdh_curve X25519MLKEM768:P-384;",
+            )
+            http_block, stream_block = main_config.split("\nstream {", 1)
+            assert "ssl_ecdh_curve X25519MLKEM768:P-384;" in http_block
+            assert "ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;" in http_block
+            assert "proxy_ssl_conf_command Groups X25519MLKEM768:P-384;" in http_block
+            assert "proxy_ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;" in http_block
+
+            assert "ssl_ecdh_curve X25519MLKEM768:P-384;" in stream_block
+            assert "ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;" in stream_block
+            assert "proxy_ssl_conf_command" not in stream_block
+
+            negotiated = negotiate_tls13_cipher(
+                virtual_server_setup.public_endpoint.public_ip,
+                virtual_server_setup.vs_host,
+                virtual_server_setup.public_endpoint.port_ssl,
+                expected_cipher="TLS_AES_256_GCM_SHA384",
+            )
+            assert negotiated == "TLS_AES_256_GCM_SHA384"
+
+            print("Step 2: update ConfigMap with invalid SSL keys and verify warning events without reload failure")
+            vs_updated_text = (
+                f"Configuration for {virtual_server_setup.namespace}/{virtual_server_setup.vs_name} "
+                "was added or updated"
+            )
+            step_1_vs_count = next(
+                (
+                    e.count
+                    for e in reversed(get_events(kube_apis.v1, virtual_server_setup.namespace))
+                    if e.reason == "AddedOrUpdated" and e.message == vs_updated_text
+                ),
+                0,
+            )
+            assert step_1_vs_count >= 1
+            before_err_events = get_events(kube_apis.v1, configmap_namespace)
+            initial_err_count = next(
+                (e.count for e in reversed(before_err_events) if updated_err_text in e.message),
+                0,
+            )
+            replace_configmap_from_yaml(
+                kube_apis.v1,
+                configmap_name,
+                configmap_namespace,
+                f"{TEST_DATA}/virtual-server-configmap-keys/configmap-ssl-conf-keys-invalid.yaml",
+            )
+            if initial_err_count > 0:
+                wait_for_event_count_increases(kube_apis, updated_err_text, initial_err_count, configmap_namespace)
+            else:
+                assert wait_for_event(kube_apis.v1, updated_err_text, configmap_namespace)
+            wait_for_event_count_increases(kube_apis, vs_updated_text, step_1_vs_count, virtual_server_setup.namespace)
+
+            expected_warnings = [
+                "invalid value for 'ssl-ecdh-curve'",
+                "ignoring all ssl-conf-command entries",
+                "ignoring all proxy-ssl-conf-command entries",
+            ]
+            for msg in expected_warnings:
+                assert wait_for_event(kube_apis.v1, msg, configmap_namespace)
+
+            events = get_events_for_object(kube_apis.v1, configmap_namespace, configmap_name)
+            for msg in expected_warnings:
+                assert_event(events, "Warning", "InvalidValue", msg)
+
+            invalid_main_config = get_nginx_template_conf(
+                kube_apis.v1, ingress_controller_prerequisites.namespace, ic_pod_name
+            )
+            assert "ssl_ecdh_curve" not in invalid_main_config
+            assert "ssl_conf_command" not in invalid_main_config
+            assert "proxy_ssl_conf_command" not in invalid_main_config
+
+            # Verify VirtualServer received a clean AddedOrUpdated event (only emitted when NGINX reload succeeded).
+            step_2_vs_events = get_events(kube_apis.v1, virtual_server_setup.namespace)
+            step_2_vs_count = next(
+                (
+                    e.count
+                    for e in reversed(step_2_vs_events)
+                    if e.reason == "AddedOrUpdated" and e.message == vs_updated_text
+                ),
+                0,
+            )
+            assert step_2_vs_count > step_1_vs_count
+            assert all("but was not applied" not in e.message for e in step_2_vs_events)
+        finally:
+            if is_secret_present(kube_apis.v1, secret_name, virtual_server_setup.namespace):
+                delete_secret(kube_apis.v1, secret_name, virtual_server_setup.namespace)

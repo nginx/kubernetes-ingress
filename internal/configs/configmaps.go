@@ -345,6 +345,41 @@ func ParseConfigMap(ctx context.Context, cfgm *v1.ConfigMap, nginxPlus bool, has
 		cfgParams.MainServerSSLDHParamFileContent = &sslDHParamFile
 	}
 
+	if sslECDHCurve, exists := cfgm.Data["ssl-ecdh-curve"]; exists {
+		if err := validation.ValidateSSLECDHCurve(sslECDHCurve); err != nil {
+			errorText := fmt.Sprintf("ConfigMap %s/%s: invalid value for 'ssl-ecdh-curve': %q: %v, ignoring", cfgm.GetNamespace(), cfgm.GetName(), sslECDHCurve, err)
+			nl.Error(l, errorText)
+			eventLog.Event(cfgm, v1.EventTypeWarning, nl.EventReasonInvalidValue, errorText)
+			configOk = false
+		} else {
+			cfgParams.MainServerSSLECDHCurve = sslECDHCurve
+		}
+	}
+
+	if sslConfCommand, exists := cfgm.Data["ssl-conf-command"]; exists {
+		cmds, err := validation.ParseSSLConfCommands(sslConfCommand)
+		if err != nil {
+			errorText := fmt.Sprintf("ConfigMap %s/%s: invalid value for 'ssl-conf-command': %v, ignoring all ssl-conf-command entries", cfgm.GetNamespace(), cfgm.GetName(), err)
+			nl.Error(l, errorText)
+			eventLog.Event(cfgm, v1.EventTypeWarning, nl.EventReasonInvalidValue, errorText)
+			configOk = false
+		} else {
+			cfgParams.MainServerSSLConfCommands = toVersion1SSLConfCommands(cmds)
+		}
+	}
+
+	if proxySSLConfCommand, exists := cfgm.Data["proxy-ssl-conf-command"]; exists {
+		cmds, err := validation.ParseProxySSLConfCommands(proxySSLConfCommand)
+		if err != nil {
+			errorText := fmt.Sprintf("ConfigMap %s/%s: invalid value for 'proxy-ssl-conf-command': %v, ignoring all proxy-ssl-conf-command entries", cfgm.GetNamespace(), cfgm.GetName(), err)
+			nl.Error(l, errorText)
+			eventLog.Event(cfgm, v1.EventTypeWarning, nl.EventReasonInvalidValue, errorText)
+			configOk = false
+		} else {
+			cfgParams.MainProxySSLConfCommands = toVersion1SSLConfCommands(cmds)
+		}
+	}
+
 	parseString("error-log-level", ParseErrorLogLevel, func(value string) { cfgParams.MainErrorLogLevel = value })
 
 	if accessLog, exists := cfgm.Data["access-log"]; exists {
@@ -1364,9 +1399,12 @@ func GenerateNginxMainConfig(staticCfgParams *StaticConfigParams, config *Config
 		MapHashMaxSize:                     config.MainMapHashMaxSize,
 		ClientBodyBufferSize:               config.MainClientBodyBufferSize,
 		SSLCiphers:                         config.MainServerSSLCiphers,
+		SSLConfCommands:                    config.MainServerSSLConfCommands,
 		SSLDHParam:                         config.MainServerSSLDHParam,
+		SSLECDHCurve:                       config.MainServerSSLECDHCurve,
 		SSLPreferServerCiphers:             config.MainServerSSLPreferServerCiphers,
 		SSLProtocols:                       config.MainServerSSLProtocols,
+		ProxySSLConfCommands:               config.MainProxySSLConfCommands,
 		TLSPassthrough:                     staticCfgParams.TLSPassthrough,
 		TLSPassthroughPort:                 staticCfgParams.TLSPassthroughPort,
 		StreamLogFormat:                    config.MainStreamLogFormat,
@@ -1486,4 +1524,15 @@ func parseStringSliceField(cfgm *v1.ConfigMap, key string, parseFunc func(string
 		assignFunc(parsedValue)
 	}
 	return nil
+}
+
+func toVersion1SSLConfCommands(cmds []validation.SSLConfCommand) []version1.SSLConfCommand {
+	result := make([]version1.SSLConfCommand, len(cmds))
+	for i, cmd := range cmds {
+		result[i] = version1.SSLConfCommand{
+			Name:  cmd.Name,
+			Value: cmd.Value,
+		}
+	}
+	return result
 }

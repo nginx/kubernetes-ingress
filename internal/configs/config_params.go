@@ -3,6 +3,7 @@ package configs
 import (
 	"context"
 
+	"github.com/nginx/kubernetes-ingress/internal/configs/version1"
 	"github.com/nginx/kubernetes-ingress/internal/configs/version2"
 	"github.com/nginx/kubernetes-ingress/internal/nginx"
 )
@@ -120,10 +121,13 @@ type ConfigParams struct {
 	SetRealIPFrom   []string
 
 	MainServerSSLCiphers             string
+	MainServerSSLConfCommands        []version1.SSLConfCommand
 	MainServerSSLDHParam             string
 	MainServerSSLDHParamFileContent  *string
+	MainServerSSLECDHCurve           string
 	MainServerSSLPreferServerCiphers bool
 	MainServerSSLProtocols           string
+	MainProxySSLConfCommands         []version1.SSLConfCommand
 
 	IngressTemplate         *string
 	VirtualServerTemplate   *string

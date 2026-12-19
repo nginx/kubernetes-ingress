@@ -284,6 +284,15 @@ func TestContract_BlockInjectionIsRejectedByEveryUnquotedContract(t *testing.T) 
 		if err := ValidateDirectiveToken(payload); err == nil {
 			t.Errorf("ValidateDirectiveToken(%q) = nil, want an error", payload)
 		}
+		if err := ValidateSSLECDHCurve("MLKEM1024" + payload); err == nil {
+			t.Errorf("ValidateSSLECDHCurve(%q) = nil, want an error", "MLKEM1024"+payload)
+		}
+		if _, err := ParseSSLConfCommands("Ciphersuites " + payload); err == nil {
+			t.Errorf("ParseSSLConfCommands(%q) = nil, want an error", "Ciphersuites "+payload)
+		}
+		if _, err := ParseProxySSLConfCommands("Groups " + payload); err == nil {
+			t.Errorf("ParseProxySSLConfCommands(%q) = nil, want an error", "Groups "+payload)
+		}
 	}
 
 	// Pre-escaped fields render inside "{{ . }}", so what matters there is only
@@ -329,6 +338,15 @@ func TestContract_BlockInjectionIsRejectedByEveryUnquotedContract(t *testing.T) 
 		}
 		if err := ValidateDirectiveToken(payload); err == nil {
 			t.Errorf("ValidateDirectiveToken(%q) = nil, want an error", payload)
+		}
+		if err := ValidateSSLECDHCurve("MLKEM1024" + payload); err == nil {
+			t.Errorf("ValidateSSLECDHCurve(%q) = nil, want an error", "MLKEM1024"+payload)
+		}
+		if _, err := ParseSSLConfCommands("Ciphersuites " + payload); err == nil {
+			t.Errorf("ParseSSLConfCommands(%q) = nil, want an error", "Ciphersuites "+payload)
+		}
+		if _, err := ParseProxySSLConfCommands("Groups " + payload); err == nil {
+			t.Errorf("ParseProxySSLConfCommands(%q) = nil, want an error", "Groups "+payload)
 		}
 	}
 }
