@@ -29,11 +29,11 @@ ARG UBI10_PACKAGES_IMAGE=${GHCR_REGISTRY}/nginx/dependencies/nginx-ubi:ubi10@sha
 
 
 ############################################# External dependency images #############################################
-FROM ${DOCKER_REGISTRY}/library/golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS golang-builder
+FROM ${DOCKER_REGISTRY}/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS golang-builder
 FROM ${GHCR_REGISTRY}/nginx/alpine-fips:0.7.0-alpine3.24@sha256:9762388d6a063dc84ed0e0e68f1b4a68ab9a7c9854d603592b7cf86a509999c5 AS alpine-fips-3.24
 FROM ${UBI10_PACKAGES_IMAGE} AS ubi10-packages
 FROM ${DOCKER_REGISTRY}/redhat/ubi10-minimal:10.3-1794499233@sha256:fb2f7f857cc60d88e3fad19da505083a682ca4569d7b55a61f64aaa43641f741 AS ubi-minimal
-FROM ${DOCKER_REGISTRY}/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 AS busybox-musl
+FROM ${DOCKER_REGISTRY}/library/busybox:musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS busybox-musl
 FROM ${DOCKER_REGISTRY}/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS alpine-base
 
 ############################################# NGINX repo keys, .repo files, and helper scripts #############################################
@@ -154,7 +154,7 @@ RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/apk/cert.pem,mode=0644 \
 
 
 ############################################### NGINX OSS - Debian #############################################
-FROM ${DOCKER_REGISTRY}/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS debian
+FROM ${DOCKER_REGISTRY}/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS debian
 ARG OSS_PACKAGE_REPO
 ARG F5_REPO_HOST
 ARG F5_DEBIAN_REPO
@@ -516,7 +516,7 @@ RUN --mount=type=secret,id=nginx-repo.crt,dst=/etc/apk/cert.pem,mode=0644 \
 # Base:     debian:13-slim
 # Installs: nginx-plus, nginx-plus-module-njs/otel/fips-check, libcap2-bin
 # Extended: debian-plus (Agent v3)  •  debian-plus-nap-base  •  debian-plus-nap-v5-base
-FROM ${DOCKER_REGISTRY}/library/debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS debian-plus-only
+FROM ${DOCKER_REGISTRY}/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS debian-plus-only
 ARG F5_REPO_HOST
 ARG F5_DEBIAN_REPO
 ARG F5_DEBIAN_SECURITY_REPO
