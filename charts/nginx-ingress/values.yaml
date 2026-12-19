@@ -575,6 +575,8 @@ controller:
     clusterIP: ""
 
     ## The list of external IPs for the Ingress Controller service.
+    ## Deprecated: Kubernetes deprecated the Service spec.externalIPs field in 1.36, and from Kubernetes 1.40 kube-proxy stops routing traffic sent to these addresses by default.
+    ## To report the addresses clients use in the status of Ingress, VirtualServer and VirtualServerRoute resources, set them in controller.config.entries.external-status-address.
     externalIPs: []
 
     ## The IP ranges (CIDR) that are allowed to access the load balancer. Requires controller.service.type set to LoadBalancer. The cloud provider must support this feature.
@@ -631,6 +633,7 @@ controller:
     ## This is useful when different listeners require separate LoadBalancer IPs, annotations, or source ranges.
     ## Each name is used as the exact Service name and must be unique in the release namespace.
     ## The controller can report status from only one Service; additional Services do not change controller.reportIngressStatus.externalService.
+    ## The externalIPs field of an additional Service is deprecated, like controller.service.externalIPs.
     ## To use the example below, replace "{}" with the commented entries.
     additionalServices: {}
     #  nginx-ingress-redis:
@@ -676,7 +679,7 @@ controller:
     ## Updates the address field in the status of Ingress resources with an external address of the Ingress Controller.
     ## You must also specify the source of the external address either through an external service via controller.reportIngressStatus.externalService,
     ## controller.reportIngressStatus.ingressLink or the external-status-address entry in the ConfigMap via controller.config.entries.
-    ## Note: controller.config.entries.external-status-address takes precedence over the others.
+    ## Note: controller.config.entries.external-status-address takes precedence over the others. It accepts a comma-separated list of IP addresses and DNS names.
     enable: true
 
     ## Specifies the name of the service with the type LoadBalancer through which the Ingress Controller is exposed externally.

@@ -8,6 +8,7 @@ const (
 	EventReasonCreateDNSEndpoint            = "CreateDNSEndpoint"            //nolint:revive
 	EventReasonCreateCertificate            = "CreateCertificate"            //nolint:revive
 	EventReasonDeleteCertificate            = "DeleteCertificate"            //nolint:revive
+	EventReasonDeprecated                   = "Deprecated"                   //nolint:revive
 	EventReasonIgnored                      = "Ignored"                      //nolint:revive
 	EventReasonInvalidValue                 = "InvalidValue"                 //nolint:revive
 	EventReasonLicenseExpiry                = "LicenseExpiry"                //nolint:revive
