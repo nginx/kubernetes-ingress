@@ -29,7 +29,7 @@ Supporting images built outside this Dockerfile:
 
 ## Image Variants
 
-`make all-images` builds **25** variants. Three axes combine:
+`make all-images` builds **32** variants: the 25 below plus 7 Google distroless images. Three axes combine:
 
 1. **OS family**: Debian 13 (trixie), Alpine 3.24, UBI 10 minimal
 2. **NGINX edition**: OSS or Plus, plus optional NAP WAF v4 / WAF v5 / DoS and FIPS on Alpine
@@ -51,6 +51,10 @@ Supporting images built outside this Dockerfile:
 - Both the **local Makefile targets** (`debian-image-dos-plus`, `ubi-image-dos-plus`) and the CI matrix use `plus-nap` (`debian-plus-nap`, `ubi-10-plus-nap`) with Agent v3 for DoS-only images.
 - Python e2e tests distinguish the two agents with the `agentv2` / `agentv3` pytest markers.
 - Matrix row schema and the checklist for adding an image: [docs/developer/image-matrices.md](../../../docs/developer/image-matrices.md).
+
+### Google distroless images (POC)
+
+The `distroless-image*` Makefile targets build OSS, Plus, Plus+WAFv5 (Agent v3) and Plus+DoS (Agent v3), plus FIPS variants of the Plus images, with `--target distroless-$(TARGET)`. `BUILD_OS` picks a `distroless-debian*` package stage; `build/scripts/distroless-layer.sh` copies the files NIC needs from it, with their library dependencies, onto `gcr.io/distroless/cc-debian13`. The final image has no shell, so never `docker run ... sh` against it.
 
 ---
 
@@ -86,7 +90,7 @@ All targets call `$(DOCKER_CMD)` = `docker build --platform linux/$(ARCH) --targ
 | `ubi-image-nap-dos-plus` | `ubi-10-plus-nap` | `waf,dos` | v2 |
 | `ubi-image-nap-dos-plus-agent` | `ubi-10-plus-nap-agent` | `waf,dos` | v3 |
 
-Other targets: `all-images` (all 25, prunes the builder cache first), `ubi10-dependency-image-local` (UBI package image), `push` (`docker push` to `PREFIX:TAG`), `patch-os` (OS patches an existing image).
+Other targets: `all-images` (all 32, prunes the builder cache first), `ubi10-dependency-image-local` (UBI package image), `push` (`docker push` to `PREFIX:TAG`), `patch-os` (OS patches an existing image).
 
 Plus images receive `$(PLUS_ARGS)`: `--secret id=nginx-repo.crt --secret id=nginx-repo.key` plus `NGINX_PLUS_VERSION` and `PLUS_PACKAGE_REPO`.
 

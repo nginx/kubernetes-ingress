@@ -143,6 +143,38 @@
       "platforms": "linux/amd64",
       "nap_modules": "waf",
       "tag_suffix": "-agent"
+    },
+    {
+      "build_os": "distroless-debian-plus-nap-v5-agent",
+      "image": "nginx-ic-nap-v5/nginx-plus-ingress",
+      "target": "distroless-goreleaser",
+      "platforms": "linux/amd64",
+      "nap_modules": "waf",
+      "tag_suffix": "-distroless-agent"
+    },
+    {
+      "build_os": "distroless-debian-plus-nap-v5-fips-agent",
+      "image": "nginx-ic-nap-v5/nginx-plus-ingress",
+      "target": "distroless-goreleaser",
+      "platforms": "linux/amd64",
+      "nap_modules": "waf",
+      "tag_suffix": "-distroless-fips-agent"
+    },
+    {
+      "build_os": "distroless-debian-plus-nap-dos",
+      "image": "nginx-ic-dos/nginx-plus-ingress",
+      "target": "distroless-goreleaser",
+      "platforms": "linux/amd64",
+      "nap_modules": "dos",
+      "tag_suffix": "-distroless"
+    },
+    {
+      "build_os": "distroless-debian-plus-nap-dos-fips",
+      "image": "nginx-ic-dos/nginx-plus-ingress",
+      "target": "distroless-goreleaser",
+      "platforms": "linux/amd64",
+      "nap_modules": "dos",
+      "tag_suffix": "-distroless-fips"
     }
   ]
 }

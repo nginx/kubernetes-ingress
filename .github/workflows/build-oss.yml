@@ -16,6 +16,11 @@ on:
         required: false
         type: string
         default: ""
+      target:
+        description: The Dockerfile target, goreleaser when empty. Authenticated builds use its -prebuilt stage
+        required: false
+        type: string
+        default: "goreleaser"
       tag:
         required: false
         type: string
@@ -277,7 +282,7 @@ jobs:
           context: "."
           cache-from: ${{ inputs.read-from-cache && format('type=gha,scope={0}', inputs.build-os) || '' }}
           cache-to: ${{ inputs.write-to-cache && format('type=gha,scope={0},mode=max', inputs.build-os) || '' }}
-          target: goreleaser${{ inputs.authenticated && '-prebuilt' || '' }}
+          target: ${{ inputs.target || 'goreleaser' }}${{ inputs.authenticated && '-prebuilt' || '' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
@@ -317,7 +322,17 @@ jobs:
         if: ${{ steps.images_exist.outputs.base_exists != 'true' || steps.images_exist.outputs.target_exists != 'true' }}
 
       - name: Check image for Artifactory references
-        run: docker run --rm --platform linux/amd64 --user 0 --entrypoint sh "$IMAGE" -c 'grep -rl "$0" /etc; test $? -eq 1' "$F5_REPO_HOST"
+        # Reads /etc with docker cp instead of running grep in the image, so it also works for images without a shell
+        run: |
+          container=$(docker create --platform linux/amd64 "$IMAGE")
+          trap 'docker rm "$container" > /dev/null' EXIT
+          # shellcheck disable=SC2016 # the shell tar starts for each file expands these
+          refs=$(docker cp "$container:/etc" - | tar -x --to-command='grep -l --label="$TAR_FILENAME" -- "$F5_REPO_HOST" || true')
+          if [ -n "$refs" ]; then
+            echo "::error::$IMAGE has $F5_REPO_HOST in:"
+            echo "$refs"
+            exit 1
+          fi
         env:
           IMAGE: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
           F5_REPO_HOST: ${{ vars.F5_REPO_HOST }}
