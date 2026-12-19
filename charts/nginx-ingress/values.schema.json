@@ -280,7 +280,7 @@
             "v5": {
               "type": "boolean",
               "default": false,
-              "title": "Enables App Protect WAF v5.",
+              "title": "Enables App Protect WAF v5. Setting v5 to false (legacy WAF v4) is deprecated.",
               "examples": [
                 false,
                 true
@@ -289,7 +289,7 @@
             "logLevel": {
               "type": "string",
               "default": "",
-              "title": "The logLevel for App Protect WAF",
+              "title": "The logLevel for App Protect WAF (deprecated, WAF v4 only)",
               "enum": [
                 "fatal",
                 "error",

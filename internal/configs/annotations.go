@@ -79,13 +79,30 @@ const ProxyNextUpstreamTriesAnnotation = "nginx.org/proxy-next-upstream-tries"
 // RedirectToHTTPSAnnotation is the annotation where the redirect-to-https boolean is specified.
 const RedirectToHTTPSAnnotation = "nginx.org/redirect-to-https"
 
+// WAFV4LegacyDocsURL is the documentation page for the legacy F5 WAF for NGINX v4 integration.
+const WAFV4LegacyDocsURL = "https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/"
+
+// WAFV4MigrationGuideURL is the documentation page for migrating from legacy WAF v4 to WAF v5 with PLM.
+const WAFV4MigrationGuideURL = "https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/"
+
+// AppProtectEnableAnnotation is where NGINX App Protect is enabled on an Ingress
+// (legacy WAF v4; deprecated in favor of a WAF Policy resource with nginx.com/policies and PLM).
+const AppProtectEnableAnnotation = "appprotect.f5.com/app-protect-enable"
+
 // AppProtectPolicyAnnotation is where the NGINX App Protect policy is specified
+// (legacy WAF v4; deprecated in favor of a WAF Policy resource with nginx.com/policies and PLM).
 const AppProtectPolicyAnnotation = "appprotect.f5.com/app-protect-policy"
 
+// AppProtectLogEnableAnnotation is where NGINX App Protect security logging is enabled on an Ingress
+// (legacy WAF v4; deprecated in favor of a WAF Policy resource with nginx.com/policies and PLM).
+const AppProtectLogEnableAnnotation = "appprotect.f5.com/app-protect-security-log-enable"
+
 // AppProtectLogConfAnnotation is where the NGINX AppProtect Log Configuration is specified
+// (legacy WAF v4; deprecated in favor of a WAF Policy resource with nginx.com/policies and PLM).
 const AppProtectLogConfAnnotation = "appprotect.f5.com/app-protect-security-log"
 
 // AppProtectLogConfDstAnnotation is where the NGINX AppProtect Log Configuration destination is specified
+// (legacy WAF v4; deprecated in favor of a WAF Policy resource with nginx.com/policies and PLM).
 const AppProtectLogConfDstAnnotation = "appprotect.f5.com/app-protect-security-log-destination"
 
 // AppProtectDosProtectedAnnotation is the namespace/name reference of a DosProtectedResource
@@ -603,7 +620,7 @@ func parseAnnotations(ingEx *IngressEx, baseCfgParams *ConfigParams, isPlus bool
 	}
 
 	if hasAppProtect {
-		if appProtectEnable, exists, err := GetMapKeyAsBool(ingEx.Ingress.Annotations, "appprotect.f5.com/app-protect-enable", ingEx.Ingress); exists {
+		if appProtectEnable, exists, err := GetMapKeyAsBool(ingEx.Ingress.Annotations, AppProtectEnableAnnotation, ingEx.Ingress); exists {
 			if err != nil {
 				nl.Error(l, err)
 			} else {
@@ -615,7 +632,7 @@ func parseAnnotations(ingEx *IngressEx, baseCfgParams *ConfigParams, isPlus bool
 			}
 		}
 
-		if appProtectLogEnable, exists, err := GetMapKeyAsBool(ingEx.Ingress.Annotations, "appprotect.f5.com/app-protect-security-log-enable", ingEx.Ingress); exists {
+		if appProtectLogEnable, exists, err := GetMapKeyAsBool(ingEx.Ingress.Annotations, AppProtectLogEnableAnnotation, ingEx.Ingress); exists {
 			if err != nil {
 				nl.Error(l, err)
 			} else {

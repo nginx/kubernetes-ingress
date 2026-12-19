@@ -1351,15 +1351,19 @@ type WAF struct {
 	// Enables NGINX App Protect WAF.
 	Enable bool `json:"enable"`
 	// The App Protect WAF policy of the WAF. Accepts an optional namespace. Mutually exclusive with apBundle and apBundleSource.
+	// With Policy Lifecycle Management (PLM, -plm-storage-url), references a PLM-managed appprotect.f5.com/v1 APPolicy.
+	// Without PLM, uses legacy F5 WAF for NGINX v4 in-pod compilation (appprotect.f5.com/v1beta1), which is deprecated; migrate to WAF v5 with PLM (https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/).
 	ApPolicy string `json:"apPolicy"`
 	// The App Protect WAF policy bundle. Mutually exclusive with apPolicy and apBundleSource.
+	// Note: Local bundles under /etc/nginx/waf/bundles/ (legacy WAF v4) are deprecated; use WAF v5 (/etc/app_protect/bundles/) or PLM.
 	ApBundle string `json:"apBundle"`
 	// ApBundleSource fetches the WAF policy bundle from N1C, NIM, or an HTTPS endpoint.
 	// Mutually exclusive with ApPolicy and ApBundle.
 	// +optional
-	ApBundleSource *BundleSource  `json:"apBundleSource,omitempty"`
-	SecurityLog    *SecurityLog   `json:"securityLog"`
-	SecurityLogs   []*SecurityLog `json:"securityLogs"`
+	ApBundleSource *BundleSource `json:"apBundleSource,omitempty"`
+	// Legacy single security log configuration (deprecated; use securityLogs instead).
+	SecurityLog  *SecurityLog   `json:"securityLog"`
+	SecurityLogs []*SecurityLog `json:"securityLogs"`
 }
 
 // SecurityLog defines the security log of a WAF policy.
@@ -1368,6 +1372,8 @@ type SecurityLog struct {
 	// Enables security log.
 	Enable bool `json:"enable"`
 	// The App Protect WAF log conf resource. Accepts an optional namespace. Only works with apPolicy.
+	// With Policy Lifecycle Management (PLM, -plm-storage-url), references a PLM-managed appprotect.f5.com/v1 APLogConf.
+	// Without PLM, uses legacy F5 WAF for NGINX v4 in-pod compilation (appprotect.f5.com/v1beta1), which is deprecated; migrate to WAF v5 with PLM (https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/).
 	ApLogConf string `json:"apLogConf"`
 	// The App Protect WAF log bundle resource. Only works with apBundle.
 	ApLogBundle string `json:"apLogBundle"`

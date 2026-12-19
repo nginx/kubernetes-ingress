@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 
@@ -185,7 +186,9 @@ func (lbc *LoadBalancerController) syncAppProtectPolicy(task task) {
 	} else {
 		nl.Debugf(logger, "Adding or Updating AppProtectPolicy: %v\n", key)
 
-		changes, problems = lbc.appProtectConfiguration.AddOrUpdatePolicy(obj.(*unstructured.Unstructured))
+		apPol := obj.(*unstructured.Unstructured)
+		lbc.warnLegacyAppProtectResource(logger, apPol)
+		changes, problems = lbc.appProtectConfiguration.AddOrUpdatePolicy(apPol)
 	}
 
 	lbc.processAppProtectChanges(changes)
@@ -226,7 +229,9 @@ func (lbc *LoadBalancerController) syncAppProtectLogConf(task task) {
 	} else {
 		nl.Debugf(logger, "Adding or Updating AppProtectLogConf: %v\n", key)
 
-		changes, problems = lbc.appProtectConfiguration.AddOrUpdateLogConf(obj.(*unstructured.Unstructured))
+		apLogConf := obj.(*unstructured.Unstructured)
+		lbc.warnLegacyAppProtectResource(logger, apLogConf)
+		changes, problems = lbc.appProtectConfiguration.AddOrUpdateLogConf(apLogConf)
 	}
 
 	lbc.processAppProtectChanges(changes)
@@ -262,11 +267,32 @@ func (lbc *LoadBalancerController) syncAppProtectUserSig(task task) {
 	} else {
 		nl.Debugf(logger, "Adding or Updating AppProtectUserSig: %v\n", key)
 
-		change, problems = lbc.appProtectConfiguration.AddOrUpdateUserSig(obj.(*unstructured.Unstructured))
+		apUserSig := obj.(*unstructured.Unstructured)
+		lbc.warnLegacyAppProtectResource(logger, apUserSig)
+		change, problems = lbc.appProtectConfiguration.AddOrUpdateUserSig(apUserSig)
 	}
 
 	lbc.processAppProtectUserSigChange(change)
 	lbc.processAppProtectProblems(problems)
+}
+
+// warnLegacyAppProtectResource logs a deprecation warning and emits a Warning event
+// on legacy appprotect.f5.com/v1beta1 resources used for WAF v4 in-pod compilation.
+func (lbc *LoadBalancerController) warnLegacyAppProtectResource(logger *slog.Logger, obj *unstructured.Unstructured) {
+	if lbc.plmEnabled || obj == nil {
+		return
+	}
+	msg := fmt.Sprintf(
+		"%s %s/%s uses deprecated %s/%s (F5 WAF for NGINX v4 in-pod compilation). "+
+			"Migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM): %s",
+		obj.GetKind(), obj.GetNamespace(), obj.GetName(),
+		appprotect.APIGroup, appprotect.APIVersionV1beta1,
+		configs.WAFV4MigrationGuideURL,
+	)
+	nl.Warn(logger, msg)
+	if lbc.recorder != nil {
+		lbc.recorder.Event(obj, api_v1.EventTypeWarning, nl.EventReasonAppProtectV4Deprecated, msg)
+	}
 }
 
 func getWAFPoliciesForAppProtectPolicy(pols []*conf_v1.Policy, key string) []*conf_v1.Policy {
