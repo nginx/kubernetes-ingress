@@ -25,7 +25,7 @@ ARG IMAGE_NAME=nginx/nginx-ingress
 ARG GHCR_REGISTRY=ghcr.io
 ARG DOCKER_REGISTRY=docker.io
 
-ARG UBI10_PACKAGES_IMAGE=${GHCR_REGISTRY}/nginx/dependencies/nginx-ubi:ubi10@sha256:492ae559892992788cb7e2f808d111c73f117b9af59aa6bb1286b1027db0741c
+ARG UBI10_PACKAGES_IMAGE=${GHCR_REGISTRY}/nginx/dependencies/nginx-ubi:ubi10@sha256:638e4cf609e6b744afe080f05c5beb2a61af1a2a4a29325232071778cd52d44e
 
 
 ############################################# External dependency images #############################################
