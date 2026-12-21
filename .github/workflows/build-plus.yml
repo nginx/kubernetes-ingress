@@ -175,6 +175,14 @@ jobs:
             type=raw,value=${{ inputs.tag }}
           labels: |
             org.opencontainers.image.description=NGINX Plus Ingress Controller for Kubernetes
+            org.opencontainers.image.source=https://github.com/nginx/kubernetes-ingress
+            org.opencontainers.image.title=kubernetes-ingress
+            org.opencontainers.image.url=https://github.com/nginx/kubernetes-ingress
+          annotations: |
+            org.opencontainers.image.description=NGINX Plus Ingress Controller for Kubernetes
+            org.opencontainers.image.source=https://github.com/nginx/kubernetes-ingress
+            org.opencontainers.image.title=kubernetes-ingress
+            org.opencontainers.image.url=https://github.com/nginx/kubernetes-ingress
         env:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: 'manifest,index'
 
