@@ -3550,6 +3550,225 @@ func TestParseConfigMap_SSLAndRealIPValidation(t *testing.T) {
 	}
 }
 
+func TestParseConfigMap_SSLConfigMapKeys(t *testing.T) {
+	t.Parallel()
+
+	type wantCmd struct {
+		name  string
+		value string
+	}
+
+	tests := []struct {
+		name           string
+		data           map[string]string
+		wantConfigOk   bool
+		wantCurve      string
+		wantSSLCmds    []wantCmd
+		wantProxyCmds  []wantCmd
+		wantWarnSubstr string
+	}{
+		{
+			name:         "unset keys keep zero defaults",
+			data:         map[string]string{},
+			wantConfigOk: true,
+		},
+		{
+			name: "CNSA 2.0 profile sets all three keys",
+			data: map[string]string{
+				"ssl-ecdh-curve":   "MLKEM1024",
+				"ssl-conf-command": "Ciphersuites TLS_AES_256_GCM_SHA384\n",
+				"proxy-ssl-conf-command": "Groups MLKEM1024\n" +
+					"Ciphersuites TLS_AES_256_GCM_SHA384\n",
+			},
+			wantConfigOk: true,
+			wantCurve:    "MLKEM1024",
+			wantSSLCmds: []wantCmd{
+				{name: "Ciphersuites", value: "TLS_AES_256_GCM_SHA384"},
+			},
+			wantProxyCmds: []wantCmd{
+				{name: "Groups", value: "MLKEM1024"},
+				{name: "Ciphersuites", value: "TLS_AES_256_GCM_SHA384"},
+			},
+		},
+		{
+			name: "explicit ssl-ecdh-curve auto",
+			data: map[string]string{
+				"ssl-ecdh-curve": "auto",
+			},
+			wantConfigOk: true,
+			wantCurve:    "auto",
+		},
+		{
+			name: "tiered OpenSSL 3.5 group list and all allowed commands",
+			data: map[string]string{
+				"ssl-ecdh-curve": "*SecP256r1MLKEM768:?X25519MLKEM768/P-256:P-384",
+				"ssl-conf-command": "Ciphersuites TLS_AES_256_GCM_SHA384\n" +
+					"SignatureAlgorithms ECDSA+SHA384:RSA-PSS+SHA256\n" +
+					"ClientSignatureAlgorithms ecdsa_secp384r1_sha384\n",
+				"proxy-ssl-conf-command": "Groups X25519MLKEM768:?X25519\n" +
+					"Curves P-256:P-384\n" +
+					"Ciphersuites TLS_AES_256_GCM_SHA384\n" +
+					"SignatureAlgorithms ECDSA+SHA384\n",
+			},
+			wantConfigOk: true,
+			wantCurve:    "*SecP256r1MLKEM768:?X25519MLKEM768/P-256:P-384",
+			wantSSLCmds: []wantCmd{
+				{name: "Ciphersuites", value: "TLS_AES_256_GCM_SHA384"},
+				{name: "SignatureAlgorithms", value: "ECDSA+SHA384:RSA-PSS+SHA256"},
+				{name: "ClientSignatureAlgorithms", value: "ecdsa_secp384r1_sha384"},
+			},
+			wantProxyCmds: []wantCmd{
+				{name: "Groups", value: "X25519MLKEM768:?X25519"},
+				{name: "Curves", value: "P-256:P-384"},
+				{name: "Ciphersuites", value: "TLS_AES_256_GCM_SHA384"},
+				{name: "SignatureAlgorithms", value: "ECDSA+SHA384"},
+			},
+		},
+		{
+			name: "empty ssl-ecdh-curve emits warning and is ignored",
+			data: map[string]string{
+				"ssl-ecdh-curve": "",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "invalid value for 'ssl-ecdh-curve'",
+		},
+		{
+			name: "unknown group in ssl-ecdh-curve emits warning and is ignored",
+			data: map[string]string{
+				"ssl-ecdh-curve": "X25519MLKEM768:NotAGroup",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "invalid value for 'ssl-ecdh-curve'",
+		},
+		{
+			name: "5 key shares in ssl-ecdh-curve rejected",
+			data: map[string]string{
+				"ssl-ecdh-curve": "?*X25519:?*X448:*P-256:*P-384:*P-521",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "invalid value for 'ssl-ecdh-curve'",
+		},
+		{
+			name: "wrong-case ssl-ecdh-curve rejected",
+			data: map[string]string{
+				"ssl-ecdh-curve": "mlkem1024",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "invalid value for 'ssl-ecdh-curve'",
+		},
+		{
+			name: "ssl-conf-command rejects duplicate Groups command all-or-nothing",
+			data: map[string]string{
+				"ssl-conf-command": "Ciphersuites TLS_AES_256_GCM_SHA384\nGroups MLKEM1024\n",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "ignoring all ssl-conf-command entries",
+		},
+		{
+			name: "ssl-conf-command rejects duplicate MinProtocol command",
+			data: map[string]string{
+				"ssl-conf-command": "MinProtocol TLSv1.3",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "ignoring all ssl-conf-command entries",
+		},
+		{
+			name: "ssl-conf-command rejects mixed-case SignatureAlgorithms digest",
+			data: map[string]string{
+				"ssl-conf-command": "SignatureAlgorithms ECDSA+Sha256",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "ignoring all ssl-conf-command entries",
+		},
+		{
+			name: "ssl-conf-command rejects file-path command",
+			data: map[string]string{
+				"ssl-conf-command": "Certificate /etc/passwd",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "ignoring all ssl-conf-command entries",
+		},
+		{
+			name: "proxy-ssl-conf-command rejects MinProtocol all-or-nothing",
+			data: map[string]string{
+				"proxy-ssl-conf-command": "Groups MLKEM1024\nMinProtocol TLSv1.3\n",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "ignoring all proxy-ssl-conf-command entries",
+		},
+		{
+			name: "proxy-ssl-conf-command rejects ClientSignatureAlgorithms all-or-nothing",
+			data: map[string]string{
+				"proxy-ssl-conf-command": "Groups MLKEM1024\nClientSignatureAlgorithms ECDSA+SHA256\n",
+			},
+			wantConfigOk:   false,
+			wantWarnSubstr: "ignoring all proxy-ssl-conf-command entries",
+		},
+		{
+			name: "invalid ssl-conf-command does not affect valid ssl-ecdh-curve",
+			data: map[string]string{
+				"ssl-ecdh-curve":   "MLKEM1024",
+				"ssl-conf-command": "Ciphersuite TLS_AES_256_GCM_SHA384",
+			},
+			wantConfigOk:   false,
+			wantCurve:      "MLKEM1024",
+			wantWarnSubstr: "ignoring all ssl-conf-command entries",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cm := &v1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "nginx-config",
+					Namespace: "nginx-ingress",
+				},
+				Data: tc.data,
+			}
+			recorder := record.NewFakeRecorder(10)
+			cfg, configOk := ParseConfigMap(context.Background(), cm, false, false, false, false, false, false, recorder)
+			assert.Equal(t, tc.wantConfigOk, configOk)
+			assert.Equal(t, tc.wantCurve, cfg.MainServerSSLECDHCurve)
+
+			if assert.Len(t, cfg.MainServerSSLConfCommands, len(tc.wantSSLCmds)) {
+				for i, want := range tc.wantSSLCmds {
+					assert.Equal(t, want.name, cfg.MainServerSSLConfCommands[i].Name)
+					assert.Equal(t, want.value, cfg.MainServerSSLConfCommands[i].Value)
+				}
+			}
+			if assert.Len(t, cfg.MainProxySSLConfCommands, len(tc.wantProxyCmds)) {
+				for i, want := range tc.wantProxyCmds {
+					assert.Equal(t, want.name, cfg.MainProxySSLConfCommands[i].Name)
+					assert.Equal(t, want.value, cfg.MainProxySSLConfCommands[i].Value)
+				}
+			}
+
+			mainCfg := GenerateNginxMainConfig(&StaticConfigParams{}, cfg, &MGMTConfigParams{})
+			assert.Equal(t, tc.wantCurve, mainCfg.SSLECDHCurve)
+			assert.Equal(t, cfg.MainServerSSLConfCommands, mainCfg.SSLConfCommands)
+			assert.Equal(t, cfg.MainProxySSLConfCommands, mainCfg.ProxySSLConfCommands)
+
+			if tc.wantWarnSubstr != "" {
+				select {
+				case evt := <-recorder.Events:
+					assert.Contains(t, evt, v1.EventTypeWarning)
+					assert.Contains(t, evt, nl.EventReasonInvalidValue)
+					assert.Contains(t, evt, tc.wantWarnSubstr)
+				default:
+					t.Errorf("expected Warning event containing %q, got none", tc.wantWarnSubstr)
+				}
+			} else {
+				select {
+				case evt := <-recorder.Events:
+					t.Errorf("expected no events, got %q", evt)
+				default:
+				}
+			}
+		})
+	}
+}
+
 func TestParseConfigMapRawDirectiveValuesValid(t *testing.T) {
 	t.Parallel()
 

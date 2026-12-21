@@ -214,6 +214,78 @@ func TestExecuteMainTemplateRendersSSLCiphers(t *testing.T) {
 	}
 }
 
+// TestExecuteMainTemplateRendersSSLConfigMapKeys renders ssl_ecdh_curve and
+// ssl_conf_command in both http and stream blocks, and proxy_ssl_conf_command
+// in the http block only, for both NGINX OSS and NGINX Plus.
+func TestExecuteMainTemplateRendersSSLConfigMapKeys(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		newTmpl func(*testing.T) *template.Template
+	}{
+		{name: "nginx", newTmpl: newNGINXMainTmpl},
+		{name: "nginx-plus", newTmpl: newNGINXPlusMainTmpl},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := mainCfg
+			cfg.SSLECDHCurve = "MLKEM1024"
+			cfg.SSLConfCommands = []SSLConfCommand{
+				{Name: "Ciphersuites", Value: "TLS_AES_256_GCM_SHA384"},
+				{Name: "SignatureAlgorithms", Value: "ECDSA+SHA384"},
+			}
+			cfg.ProxySSLConfCommands = []SSLConfCommand{
+				{Name: "Groups", Value: "MLKEM1024"},
+				{Name: "Ciphersuites", Value: "TLS_AES_256_GCM_SHA384"},
+				{Name: "SignatureAlgorithms", Value: "ECDSA+SHA384"},
+			}
+
+			buf := &bytes.Buffer{}
+			if err := test.newTmpl(t).Execute(buf, cfg); err != nil {
+				t.Fatal(err)
+			}
+
+			rendered := buf.String()
+			httpBlock, streamBlock, ok := strings.Cut(rendered, "\nstream {")
+			if !ok {
+				t.Fatalf("expected stream block in rendered config:\n%s", rendered)
+			}
+
+			for _, want := range []string{
+				"ssl_ecdh_curve MLKEM1024;",
+				"ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;",
+				"ssl_conf_command SignatureAlgorithms ECDSA+SHA384;",
+				"proxy_ssl_conf_command Groups MLKEM1024;",
+				"proxy_ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;",
+				"proxy_ssl_conf_command SignatureAlgorithms ECDSA+SHA384;",
+			} {
+				if !strings.Contains(httpBlock, want) {
+					t.Errorf("http block missing %q:\n%s", want, httpBlock)
+				}
+			}
+
+			for _, want := range []string{
+				"ssl_ecdh_curve MLKEM1024;",
+				"ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;",
+				"ssl_conf_command SignatureAlgorithms ECDSA+SHA384;",
+			} {
+				if !strings.Contains(streamBlock, want) {
+					t.Errorf("stream block missing %q:\n%s", want, streamBlock)
+				}
+			}
+			if strings.Contains(streamBlock, "proxy_ssl_conf_command") {
+				t.Errorf("stream block must not contain proxy_ssl_conf_command:\n%s", streamBlock)
+			}
+
+			snaps.MatchSnapshot(t, rendered)
+		})
+	}
+}
+
 func TestExecuteMainTemplateForNGINXPlus(t *testing.T) {
 	t.Parallel()
 

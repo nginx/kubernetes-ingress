@@ -36,15 +36,17 @@ import (
 // which reject '\' outright. Some also reject '"', but that is incidental rather
 // than what makes the rendering safe.
 //
-// Multi-token exception. ValidateTLSProtocols is not in the literal group. Its
-// directives, ssl_protocols and proxy_ssl_protocols, take one argument per
-// protocol, and the templates render .SSLProtocols/.Protocols unquoted (for
-// example internal/configs/version1/nginx.tmpl and
-// internal/configs/version2/nginx.virtualserver.tmpl), so "TLSv1.2 TLSv1.3" must
-// stay several arguments; printf "%q" would quote it into one and break the
-// config. It is injection-safe not through escaping but because every
-// space-separated token must match the fixed allowlist of six protocol names, so
-// no delimiter or escape can survive validation.
+// Multi-token exception. ValidateTLSProtocols, ValidateSSLECDHCurve,
+// ParseSSLConfCommands, and ParseProxySSLConfCommands are not in the literal
+// group. ssl_protocols and proxy_ssl_protocols take one argument per protocol,
+// ssl_ecdh_curve takes one group-list token, and ssl_conf_command /
+// proxy_ssl_conf_command take two unquoted tokens (<name> <value>). Their
+// templates render these fields unquoted (for example
+// internal/configs/version1/nginx.tmpl and
+// internal/configs/version2/nginx.virtualserver.tmpl). They are injection-safe
+// not through escaping but because every accepted token must match a fixed
+// ASCII allowlist, so no whitespace, delimiter, quote, or escape can survive
+// validation.
 //
 // Ingress paths belong here too, by virtue of the rendering rather than the
 // validator: pathFmt in internal/k8s permits both '"' and '\', so
