@@ -2169,6 +2169,7 @@ func vsConfig() VirtualServerConfig {
 			JWTAuth: &JWTAuth{
 				Realm:  "My Api",
 				Secret: "jwk-secret",
+				Leeway: "30s",
 			},
 			IngressMTLS: &IngressMTLS{
 				ClientCert:   "ingress-mtls-secret",
@@ -2894,6 +2895,7 @@ var (
 			JWTAuth: &JWTAuth{
 				Realm:  "My Api",
 				Secret: "jwk-secret",
+				Leeway: "30s",
 			},
 			IngressMTLS: &IngressMTLS{
 				ClientCert:   "ingress-mtls-secret",
@@ -3658,6 +3660,7 @@ var (
 				Realm:    "Spec Realm API",
 				Token:    "$http_token",
 				KeyCache: "1h",
+				Leeway:   "30s",
 				JwksURI: JwksURI{
 					JwksScheme: "https",
 					JwksHost:   "idp.spec.example.com",
@@ -3680,6 +3683,7 @@ var (
 						Realm:    "Route Realm API",
 						Token:    "$http_token",
 						KeyCache: "1h",
+						Leeway:   "1m30s",
 						JwksURI: JwksURI{
 							JwksScheme: "http",
 							JwksHost:   "idp.route.example.com",
@@ -5051,6 +5055,32 @@ func TestVirtualServerForNginxPlusDisablesInheritedOIDCNative(t *testing.T) {
 	if !regexp.MustCompile(`(?s)location "/njs" \{.*?auth_oidc off;`).Match(data) {
 		t.Error("NJS OIDC locations must disable an inherited native OIDC policy")
 	}
+}
+
+func TestVirtualServerForNginxPlusResetsInheritedJWTLeewayOnOIDC(t *testing.T) {
+	t.Parallel()
+	executor := newTmplExecutorNGINXPlus(t)
+	cfg := VirtualServerConfig{
+		Server: Server{
+			JWTAuth: &JWTAuth{
+				Realm:  "server api",
+				Secret: "jwk-secret",
+				Leeway: "30s",
+			},
+			OIDC: &OIDC{},
+			Locations: []Location{{
+				Path:      "/njs",
+				ProxyPass: "http://test-upstream",
+				OIDC:      true,
+			}},
+		},
+	}
+	data, err := executor.ExecuteVirtualServerTemplate(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := locationBlock(t, string(data), `"/njs"`)
+	assertCount(t, block, "auth_jwt_leeway 0s;", 1)
 }
 
 // virtualServerCfgProxyHTTPVersion exercises every rendering branch of proxy_http_version in

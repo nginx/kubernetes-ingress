@@ -339,6 +339,115 @@ func TestValidatePolicy_JWTIsNotValidOn(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "Invalid leeway with negative time",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "-5s",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway with non-time string",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "invalid",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway with whitespace between units",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:    "My Product API",
+						JwksURI:  "https://myjwksuri.com",
+						KeyCache: "1h",
+						Leeway:   "1m 30s",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway with directive injection",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "30s; return 200;",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway with newline",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "30s\n",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway combining years and milliseconds",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "1y500ms",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway with milliseconds unit unsupported in seconds mode",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "500ms",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway with compound milliseconds unit",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "1s500ms",
+					},
+				},
+			},
+		},
+		{
+			name: "Invalid leeway exceeding max length",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "123456789w123456789d123456789h123s",
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tt {
@@ -586,6 +695,55 @@ func TestValidatePolicy_RequiresKeyCacheValueForJWTPolicy(t *testing.T) {
 						Realm:    "My Product API",
 						JwksURI:  "https://foo.bar/certs",
 						KeyCache: "3d",
+					},
+				},
+			},
+		},
+		{
+			name: "with Secret and Leeway",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "30s",
+					},
+				},
+			},
+		},
+		{
+			name: "with JWKS and compound Leeway",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:    "My Product API",
+						KeyCache: "1h",
+						JwksURI:  "https://login.mydomain.com/keys",
+						Leeway:   "1m30s",
+					},
+				},
+			},
+		},
+		{
+			name: "with Secret and bare integer seconds Leeway",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "30",
+					},
+				},
+			},
+		},
+		{
+			name: "with Secret and years/months Leeway",
+			policy: &v1.Policy{
+				Spec: v1.PolicySpec{
+					JWTAuth: &v1.JWTAuth{
+						Realm:  "My Product API",
+						Secret: "my-secret",
+						Leeway: "1y2M",
 					},
 				},
 			},
