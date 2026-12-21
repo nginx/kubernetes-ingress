@@ -19,6 +19,7 @@ import (
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 	conf_v1 "github.com/nginx/kubernetes-ingress/pkg/apis/configuration/v1"
 	"github.com/nginx/kubernetes-ingress/pkg/apis/configuration/validation"
+	k8s_nginx "github.com/nginx/kubernetes-ingress/pkg/client/clientset/versioned"
 	api_v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
@@ -62,7 +63,13 @@ func createPolicyHandlers(lbc *LoadBalancerController) cache.ResourceEventHandle
 }
 
 func (nsi *namespacedInformer) addPolicyHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.confSharedInformerFactory.K8s().V1().Policies().Informer()
+	informer, err := newConfInformer(nsi, &conf_v1.Policy{}, conf_v1.Resource("policies"),
+		func(c k8s_nginx.Interface, ns string) resourceListWatcher[*conf_v1.PolicyList] {
+			return c.K8sV1().Policies(ns)
+		})
+	if err != nil {
+		return err
+	}
 
 	if err := informer.AddIndexers(cache.Indexers{
 		policySecretIndex: policySecretIndexFunc,

@@ -10,6 +10,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta_v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -127,7 +128,13 @@ func (a portSort) Less(i, j int) bool {
 
 // addServiceHandler adds the handler for services to the controller
 func (nsi *namespacedInformer) addServiceHandler(handlers cache.ResourceEventHandlerFuncs) error {
-	informer := nsi.sharedInformerFactory.Core().V1().Services().Informer()
+	informer, err := newCoreInformer(nsi, nsi.sharedInformerFactory, &v1.Service{}, v1.Resource("services"), nil,
+		func(c kubernetes.Interface, ns string) resourceListWatcher[*v1.ServiceList] {
+			return c.CoreV1().Services(ns)
+		})
+	if err != nil {
+		return err
+	}
 	if _, err := informer.AddEventHandler(handlers); err != nil {
 		return fmt.Errorf("failed to add Service event handler: %w", err)
 	}
