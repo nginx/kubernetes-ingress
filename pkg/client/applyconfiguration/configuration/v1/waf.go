@@ -15,14 +15,18 @@ type WAFApplyConfiguration struct {
 	// Enables NGINX App Protect WAF.
 	Enable *bool `json:"enable,omitempty"`
 	// The App Protect WAF policy of the WAF. Accepts an optional namespace. Mutually exclusive with apBundle and apBundleSource.
+	// With Policy Lifecycle Management (PLM, -plm-storage-url), references a PLM-managed appprotect.f5.com/v1 APPolicy.
+	// Without PLM, uses legacy F5 WAF for NGINX v4 in-pod compilation (appprotect.f5.com/v1beta1), which is deprecated; migrate to WAF v5 with PLM (https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/).
 	ApPolicy *string `json:"apPolicy,omitempty"`
 	// The App Protect WAF policy bundle. Mutually exclusive with apPolicy and apBundleSource.
+	// Note: Local bundles under /etc/nginx/waf/bundles/ (legacy WAF v4) are deprecated; use WAF v5 (/etc/app_protect/bundles/) or PLM.
 	ApBundle *string `json:"apBundle,omitempty"`
 	// ApBundleSource fetches the WAF policy bundle from N1C, NIM, or an HTTPS endpoint.
 	// Mutually exclusive with ApPolicy and ApBundle.
 	ApBundleSource *BundleSourceApplyConfiguration `json:"apBundleSource,omitempty"`
-	SecurityLog    *SecurityLogApplyConfiguration  `json:"securityLog,omitempty"`
-	SecurityLogs   []*configurationv1.SecurityLog  `json:"securityLogs,omitempty"`
+	// Legacy single security log configuration (deprecated; use securityLogs instead).
+	SecurityLog  *SecurityLogApplyConfiguration `json:"securityLog,omitempty"`
+	SecurityLogs []*configurationv1.SecurityLog `json:"securityLogs,omitempty"`
 }
 
 // WAFApplyConfiguration constructs a declarative configuration of the WAF type for use with

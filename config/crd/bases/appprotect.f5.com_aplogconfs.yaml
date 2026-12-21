@@ -13,7 +13,9 @@ spec:
     singular: aplogconf
   scope: Namespaced
   versions:
-  - name: v1beta1
+  - deprecated: true
+    deprecationWarning: "appprotect.f5.com/v1beta1 APLogConf is deprecated (WAF v4) and will be removed in a future release. Migrate to F5 WAF for NGINX v5 with PLM: https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/"
+    name: v1beta1
     schema:
       openAPIV3Schema:
         description: APLogConf is the Schema for the APLogConfs API

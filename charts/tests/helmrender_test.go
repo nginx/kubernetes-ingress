@@ -145,3 +145,44 @@ func renderTemplate(t *testing.T, chartDir, releaseName string, opts helmOptions
 
 	return output
 }
+
+// renderNotes renders templates/NOTES.txt via `helm install --dry-run=client`
+// (which runs entirely offline without contacting a cluster) and returns the
+// text following the `NOTES:` section header.
+func renderNotes(t *testing.T, chartDir, releaseName string, opts helmOptions, extraArgs ...string) string {
+	t.Helper()
+
+	absChartDir, err := filepath.Abs(chartDir)
+	if err != nil {
+		t.Fatalf("abs chart dir %q: %v", chartDir, err)
+	}
+
+	args := []string{"install", "--dry-run=client"}
+	if opts.namespace != "" {
+		args = append(args, "--namespace", opts.namespace)
+	}
+	for _, valuesFile := range opts.valuesFiles {
+		absValuesFile, err := filepath.Abs(valuesFile)
+		if err != nil {
+			t.Fatalf("abs values file %q: %v", valuesFile, err)
+		}
+		args = append(args, "-f", absValuesFile)
+	}
+	args = append(args, extraArgs...)
+	args = append(args, releaseName, absChartDir)
+
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command("helm", args...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("helm install --dry-run=client %s: %v; %s", releaseName, err, trimTrailingNewline(stderr.String()))
+	}
+
+	_, notes, found := strings.Cut(strings.ReplaceAll(stdout.String(), "\r\n", "\n"), "\nNOTES:\n")
+	if !found {
+		t.Fatalf("helm install --dry-run=client %s output did not contain NOTES section:\n%s", releaseName, stdout.String())
+	}
+	return notes
+}

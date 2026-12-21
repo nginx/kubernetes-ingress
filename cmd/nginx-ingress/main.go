@@ -160,6 +160,8 @@ func main() {
 			appProtectBundlePath = appProtectv5BundleFolder
 		}
 
+		warnIfAppProtectV4(ctx, appProtectV5, eventRecorder, pod)
+
 		selectAppProtectAPIVersion(ctx, *plmStorageURL != "", eventRecorder, pod)
 
 		if *plmStorageURL != "" {
@@ -593,7 +595,11 @@ func createCustomClients(ctx context.Context, config *rest.Config) (dynamic.Inte
 	var dynClient dynamic.Interface
 	var err error
 	if *appProtectDos || *appProtect || *ingressLink != "" {
-		dynClient, err = dynamic.NewForConfig(config)
+		dynCfg := config
+		if *appProtect && *plmStorageURL == "" {
+			dynCfg = dynConfigWithLegacyAppProtectWarningFilter(config)
+		}
+		dynClient, err = dynamic.NewForConfig(dynCfg)
 		if err != nil {
 			nl.Fatalf(l, "Failed to create dynamic client: %v.", err)
 		}
@@ -708,6 +714,84 @@ func getAppProtectVersionInfo(ctx context.Context) string {
 	version := strings.TrimSpace(string(v))
 	nl.Infof(l, "Using AppProtect Version %s", version)
 	return version
+}
+
+// warnIfAppProtectV4 logs a deprecation warning and emits a Warning event on the
+// controller pod when running with the legacy WAF v4 (in-pod compilation) runtime.
+func warnIfAppProtectV4(ctx context.Context, appProtectV5 bool, recorder record.EventRecorder, pod *api_v1.Pod) {
+	if appProtectV5 {
+		return
+	}
+	l := nl.LoggerFromContext(ctx)
+	msg := fmt.Sprintf(
+		"F5 WAF for NGINX v4 (in-pod compilation) is deprecated and will be removed in a future release. "+
+			"Migrate to F5 WAF for NGINX v5 with Policy Lifecycle Management (PLM): %s (legacy documentation: %s)",
+		configs.WAFV4MigrationGuideURL, configs.WAFV4LegacyDocsURL,
+	)
+	nl.Warn(l, msg)
+	if recorder != nil && pod != nil {
+		recorder.Event(pod, api_v1.EventTypeWarning, nl.EventReasonAppProtectV4Deprecated, msg)
+	}
+}
+
+// dynConfigWithLegacyAppProtectWarningFilter returns a shallow copy of config
+// whose warning handler drops API deprecation headers emitted for the legacy
+// appprotect.f5.com/v1beta1 watches when PLM is disabled, while forwarding all
+// other warnings unchanged.
+func dynConfigWithLegacyAppProtectWarningFilter(config *rest.Config) *rest.Config {
+	dynCfg := rest.CopyConfig(config)
+	filter := newAppProtectV1beta1WarningFilter(dynCfg)
+	dynCfg.WarningHandler = filter
+	dynCfg.WarningHandlerWithContext = filter
+	return dynCfg
+}
+
+type appProtectV1beta1WarningFilter struct {
+	next        rest.WarningHandler
+	nextWithCtx rest.WarningHandlerWithContext
+}
+
+func newAppProtectV1beta1WarningFilter(cfg *rest.Config) *appProtectV1beta1WarningFilter {
+	f := &appProtectV1beta1WarningFilter{}
+	if cfg != nil {
+		f.next = cfg.WarningHandler
+		f.nextWithCtx = cfg.WarningHandlerWithContext
+	}
+	if f.next == nil && f.nextWithCtx == nil {
+		f.next = rest.WarningLogger{}
+		f.nextWithCtx = rest.WarningLogger{}
+	}
+	return f
+}
+
+func isLegacyAppProtectV1beta1Warning(code int, text string) bool {
+	return code == 299 && strings.HasPrefix(text, appprotect.APIGroup+"/"+string(appprotect.APIVersionV1beta1)+" ")
+}
+
+func (f *appProtectV1beta1WarningFilter) HandleWarningHeader(code int, agent, text string) {
+	if isLegacyAppProtectV1beta1Warning(code, text) {
+		return
+	}
+	if f.next != nil {
+		f.next.HandleWarningHeader(code, agent, text)
+		return
+	}
+	if f.nextWithCtx != nil {
+		f.nextWithCtx.HandleWarningHeaderWithContext(context.Background(), code, agent, text)
+	}
+}
+
+func (f *appProtectV1beta1WarningFilter) HandleWarningHeaderWithContext(ctx context.Context, code int, agent, text string) {
+	if isLegacyAppProtectV1beta1Warning(code, text) {
+		return
+	}
+	if f.nextWithCtx != nil {
+		f.nextWithCtx.HandleWarningHeaderWithContext(ctx, code, agent, text)
+		return
+	}
+	if f.next != nil {
+		f.next.HandleWarningHeader(code, agent, text)
+	}
 }
 
 // selectAppProtectAPIVersion configures the appprotect package to watch the

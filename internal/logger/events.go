@@ -27,5 +27,6 @@ const (
 	EventReasonInvalidConfiguration         = "InvalidConfiguration"         //nolint:revive
 	EventReasonBundleFetchFailed            = "BundleFetchFailed"            //nolint:revive
 	EventReasonAppProtectAPIVersionSelected = "AppProtectAPIVersionSelected" //nolint:revive
+	EventReasonAppProtectV4Deprecated       = "AppProtectV4Deprecated"       //nolint:revive
 	EventReasonPLMStorageConfigured         = "PLMStorageConfigured"         //nolint:revive
 )

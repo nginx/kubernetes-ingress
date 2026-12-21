@@ -11,6 +11,8 @@ type SecurityLogApplyConfiguration struct {
 	// Enables security log.
 	Enable *bool `json:"enable,omitempty"`
 	// The App Protect WAF log conf resource. Accepts an optional namespace. Only works with apPolicy.
+	// With Policy Lifecycle Management (PLM, -plm-storage-url), references a PLM-managed appprotect.f5.com/v1 APLogConf.
+	// Without PLM, uses legacy F5 WAF for NGINX v4 in-pod compilation (appprotect.f5.com/v1beta1), which is deprecated; migrate to WAF v5 with PLM (https://docs.f5.com/nginx-ingress-controller/integrations/waf/legacy/migrate/).
 	ApLogConf *string `json:"apLogConf,omitempty"`
 	// The App Protect WAF log bundle resource. Only works with apBundle.
 	ApLogBundle *string `json:"apLogBundle,omitempty"`
