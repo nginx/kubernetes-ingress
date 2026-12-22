@@ -1,7 +1,9 @@
 package k8s
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 	v1 "k8s.io/api/core/v1"
@@ -97,12 +99,14 @@ func (lbc *LoadBalancerController) syncConfigMap(task task) {
 		}
 		if configExists {
 			lbc.configMap = obj.(*v1.ConfigMap)
-			externalStatusAddress, exists := lbc.configMap.Data["external-status-address"]
-			if exists {
+			if externalStatusAddress, exists := lbc.configMap.Data["external-status-address"]; exists {
 				lbc.statusUpdater.SaveStatusFromExternalStatus(externalStatusAddress)
+			} else {
+				lbc.statusUpdater.ClearStatusFromExternalStatus()
 			}
 		} else {
 			lbc.configMap = nil
+			lbc.statusUpdater.ClearStatusFromExternalStatus()
 		}
 	case lbc.mgmtConfigMapName:
 		obj, configExists, err := lbc.mgmtConfigMapLister.GetByKey(key)
@@ -131,4 +135,18 @@ func (lbc *LoadBalancerController) syncConfigMap(task task) {
 		return
 	}
 	lbc.updateAllConfigs()
+}
+
+// reportSkippedExternalStatusAddresses logs and records an event for the entries of the external-status-address
+// ConfigMap key that NIC skips because they are neither IP addresses nor DNS names. ParseConfigMap doesn't handle
+// this key, so it returns false when there are any, for the ConfigMap event to report errors like for other keys.
+func (lbc *LoadBalancerController) reportSkippedExternalStatusAddresses() bool {
+	if lbc.statusUpdater == nil || lbc.configMap == nil || len(lbc.statusUpdater.externalStatusAddressSkipped) == 0 {
+		return true
+	}
+	errorText := fmt.Sprintf("ConfigMap %s/%s: invalid entries in 'external-status-address': %s, each entry must be an IP address or a DNS name, ignoring them",
+		lbc.configMap.GetNamespace(), lbc.configMap.GetName(), strings.Join(lbc.statusUpdater.externalStatusAddressSkipped, ", "))
+	nl.Warn(lbc.Logger, errorText)
+	lbc.recorder.Event(lbc.configMap, v1.EventTypeWarning, nl.EventReasonInvalidValue, errorText)
+	return false
 }

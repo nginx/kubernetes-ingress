@@ -1515,6 +1515,8 @@
             "externalIPs": {
               "default": [],
               "title": "The externalIPs",
+              "description": "Deprecated: Kubernetes deprecated the Service spec.externalIPs field in 1.36, and from Kubernetes 1.40 kube-proxy stops routing traffic sent to these addresses by default. Expose the Ingress Controller through a LoadBalancer or NodePort Service, or host ports, instead, and set the addresses clients use in the external-status-address ConfigMap key.",
+              "deprecated": true,
               "$ref": "#/definitions/io.k8s.api.core.v1.ServiceSpec/properties/externalIPs"
             },
             "loadBalancerSourceRanges": {
@@ -1725,6 +1727,8 @@
                   "externalIPs": {
                     "default": [],
                     "title": "The Service externalIPs",
+                    "description": "Deprecated: Kubernetes deprecated the Service spec.externalIPs field in 1.36, and from Kubernetes 1.40 kube-proxy stops routing traffic sent to these addresses by default. Use a LoadBalancer or NodePort Service instead.",
+                    "deprecated": true,
                     "$ref": "#/definitions/io.k8s.api.core.v1.ServiceSpec/properties/externalIPs"
                   },
                   "loadBalancerSourceRanges": {
