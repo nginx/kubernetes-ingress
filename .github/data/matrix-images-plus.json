@@ -27,6 +27,20 @@
       "platforms": "linux/arm64, linux/amd64",
       "target": "goreleaser",
       "tag_suffix": "-ubi"
+    },
+    {
+      "build_os": "distroless-debian-plus",
+      "image": "nginx-ic/nginx-plus-ingress",
+      "platforms": "linux/arm64, linux/amd64",
+      "target": "distroless-goreleaser",
+      "tag_suffix": "-distroless"
+    },
+    {
+      "build_os": "distroless-debian-plus-fips",
+      "image": "nginx-ic/nginx-plus-ingress",
+      "platforms": "linux/arm64, linux/amd64",
+      "target": "distroless-goreleaser",
+      "tag_suffix": "-distroless-fips"
     }
   ]
 }

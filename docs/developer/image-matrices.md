@@ -9,10 +9,10 @@ Four files describe the images CI builds, scans and publishes:
 
 | File | Edition | Platforms |
 | --- | --- | --- |
-| `matrix-images-oss.json` | NGINX OSS (debian, alpine, ubi) | amd64, arm64 |
-| `matrix-images-plus.json` | NGINX Plus (debian, alpine, alpine-fips, ubi) | amd64, arm64 |
+| `matrix-images-oss.json` | NGINX OSS (debian, alpine, ubi, Google distroless) | amd64, arm64 |
+| `matrix-images-plus.json` | NGINX Plus (debian, alpine, alpine-fips, ubi, Google distroless with and without FIPS) | amd64, arm64 |
 | `matrix-images-plus-lts.json` | NGINX Plus LTS (debian only) | amd64, arm64 |
-| `matrix-images-nap.json` | NGINX Plus with App Protect WAF v4/v5, DoS, WAF+DoS | amd64 |
+| `matrix-images-nap.json` | NGINX Plus with App Protect WAF v4/v5, DoS, WAF+DoS; WAF v5 and DoS on Google distroless | amd64 |
 
 The files are loaded as workflow outputs by `ci.yml`, `image-promotion.yml`, `release-prep.yml`,
 `release-prep-lts.yml`, `build-base-images.yml` and `cache-update.yml`. They are consumed through
@@ -32,7 +32,7 @@ Every row is a flat object under `include`. There is no top-level cross product.
   "image":       "nginx-ic-nap/nginx-plus-ingress", // repo path under the registry prefix
   "tag_suffix":  "-ubi-agent",                      // literal tag postfix, "" for the base variant
   "platforms":   "linux/amd64",
-  "target":      "goreleaser",                      // plus and nap only
+  "target":      "goreleaser",                      // plus and nap; oss only for another target
   "nap_modules": "waf"                              // nap only: waf, dos or waf,dos
 }
 ```
@@ -43,7 +43,7 @@ Every row is a flat object under `include`. There is no top-level cross product.
 | `image` | The repository path under `gcr.io/.../dev/`. The published reference is `<image>:<tag><tag_suffix>`. |
 | `tag_suffix` | The literal postfix appended to the tag. It is never derived from other fields. |
 | `platforms` | The `platforms` input of the build action. |
-| `target` | The Dockerfile target (`goreleaser`) and the metadata annotation level. |
+| `target` | The Dockerfile target and the metadata annotation level. `goreleaser` for most images, `distroless-goreleaser` for Google distroless images. Authenticated builds use the target's `-prebuilt` stage. OSS rows default to `goreleaser`. |
 | `nap_modules` | The `NAP_MODULES` build arg, and part of the NAP base-image tag and cache scope. |
 
 ### Invariants
@@ -80,17 +80,18 @@ and collide their caches.
 
 ## Images produced
 
-CI builds and publishes 25 images from the OSS, Plus and NAP matrices, plus 1 LTS image.
+CI builds 32 images from the OSS, Plus and NAP matrices, plus 1 LTS image. It publishes 25 of them: the 7 Google
+distroless images (`-distroless` tags) aren't in the release configs yet.
 
 | Repo | Edition | Variants (tag suffix) | Count | Platforms |
 | --- | --- | --- | --- | --- |
-| `nginx-ic/nginx-ingress` | OSS | debian (none), `-alpine`, `-ubi` | 3 | amd64, arm64 |
-| `nginx-ic/nginx-plus-ingress` | Plus | debian (none), `-alpine`, `-alpine-fips`, `-ubi` | 4 | amd64, arm64 |
+| `nginx-ic/nginx-ingress` | OSS | debian (none), `-alpine`, `-ubi`, `-distroless` | 4 | amd64, arm64 |
+| `nginx-ic/nginx-plus-ingress` | Plus | debian (none), `-alpine`, `-alpine-fips`, `-ubi`, `-distroless`, `-distroless-fips` | 6 | amd64, arm64 |
 | `nginx-ic-nap/nginx-plus-ingress` | NAP WAF v4 | none, `-ubi`, `-alpine-fips`, `-agent`, `-ubi-agent`, `-alpine-fips-agent` | 6 | amd64 |
-| `nginx-ic-nap-v5/nginx-plus-ingress` | NAP WAF v5 | none, `-ubi`, `-alpine-fips`, `-agent`, `-ubi-agent`, `-alpine-fips-agent` | 6 | amd64 |
-| `nginx-ic-dos/nginx-plus-ingress` | NAP DoS-only | none, `-ubi` | 2 | amd64 |
+| `nginx-ic-nap-v5/nginx-plus-ingress` | NAP WAF v5 | none, `-ubi`, `-alpine-fips`, `-agent`, `-ubi-agent`, `-alpine-fips-agent`, `-distroless-agent`, `-distroless-fips-agent` | 8 | amd64 |
+| `nginx-ic-dos/nginx-plus-ingress` | NAP DoS-only | none, `-ubi`, `-distroless`, `-distroless-fips` | 4 | amd64 |
 | `nginx-ic-nap-dos/nginx-plus-ingress` | NAP WAF+DoS | none, `-ubi`, `-agent`, `-ubi-agent` | 4 | amd64 |
-| | | **Total** | **25** | |
+| | | **Total** | **32** | |
 
 The LTS matrix has one row, `debian-plus` with no tag suffix. It builds into the same dev repo as regular Plus,
 `nginx-ic/nginx-plus-ingress`, and is told apart by its tag. It is built by `release-prep-lts.yml`, not by the
@@ -114,8 +115,9 @@ a repo the build never writes to.
 
 ## Adding or changing an image
 
-1. **Dockerfile.** Add the `FROM ... AS <stage>` stage. Add NAP WAF stages in pairs (`foo` and `foo-agent`).
-   See the `nic-docker-images` skill.
+1. **Dockerfile.** Add the `FROM ... AS <stage>` stage above the `common` stage: `FROM ${BUILD_OS} AS common`
+   only finds stages defined before it, and otherwise tries to pull an image with that name. Add NAP WAF stages
+   in pairs (`foo` and `foo-agent`). See the `nic-docker-images` skill.
 2. **Matrix row.** Add the row to the right `matrix-images-*.json`. Pick a `(build_os, nap_modules)` and an
    `(image, tag_suffix)` that are not already used, then run the validator.
 3. **Publish lists.** Add the new `tag_suffix` to the postfix list for its repo in `copy-images.sh` and in
@@ -125,7 +127,9 @@ a repo the build never writes to.
    the copy fail.
 4. **Makefile.** Add a local build target and add it to `all-images`.
 5. **Tests data.** Add the image to `tests/data/modules/data.json` so `check_container_packages.py` checks its
-   packages, and to the smoke matrices if it needs e2e coverage.
+   packages, and to the smoke matrices if it needs e2e coverage. Smoke rows name the Dockerfile stage in `image`,
+   and `setup-smoke.yml` derives the tag from it, so a new tag token such as `-distroless` also needs a `contains()`
+   term there.
 6. **Patch matrix.** If the image must be patched weekly, add it to `.github/data/patch-images.json`.
 7. **Docs.** Update the image table above and the `nic-ci-pipelines` and `nic-docker-images` skills.
 
@@ -184,5 +188,7 @@ because existing release branches keep reading it.
   with `contains()`, and the two copies have drifted. For example, the `regression.yml` tag derivation has no
   `-agent` component, so a regression run against an `-agent` image pulls the wrong tag. Migrating them to
   `build_os` / `image` / `tag_suffix` removes the last copies of that logic.
+- The Google distroless smoke rows set `target`, which `setup-smoke.yml` builds for fork PRs. `regression.yml` has no
+  `-distroless` tag term, so regression runs can't use the Google distroless images yet, and the FIPS ones aren't smoke-tested.
 - `patch-images.json` uses `source_os` as a tag suffix, with `debian` as the sentinel for "no suffix". It is
   a candidate to rename to `tag_suffix` once the smoke and regression matrices are migrated.

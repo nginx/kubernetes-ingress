@@ -53,9 +53,8 @@ const (
 	// appPluginParams is the configuration of App-Protect plugin
 	appPluginParams = "tmm_count 4 proc_cpuinfo_cpu_mhz 2000000 total_xml_memory 471859200 total_umu_max_size 3129344 sys_max_account_id 1024 no_static_config"
 
-	appProtectDosAgentInstallCmd    = "/usr/bin/adminstall"
-	appProtectDosAgentStartCmd      = "/usr/bin/admd -d --standalone"
-	appProtectDosAgentStartDebugCmd = "/usr/bin/admd -d --standalone --log debug"
+	appProtectDosAgentInstallCmd = "/usr/bin/adminstall"
+	appProtectDosAgentStartCmd   = "/usr/bin/admd"
 
 	ipRepdBinaryPath = "/opt/app_protect/bin/iprepd"
 	ipRepdConfigPath = "/etc/app_protect/tools/iprepd.cfg"
@@ -374,7 +373,7 @@ func (lm *LocalManager) Reload(isEndpointsUpdate bool) error {
 	t1 := time.Now()
 
 	binaryFilename := getBinaryFileName(lm.debug)
-	if err := shellOut(lm.logger, fmt.Sprintf("%v -s %v -e stderr", binaryFilename, "reload")); err != nil {
+	if err := runCommand(lm.logger, binaryFilename, "-s", "reload", "-e", "stderr"); err != nil {
 		lm.metricsCollector.IncNginxReloadErrors()
 		return fmt.Errorf("nginx reload failed: %w", err)
 	}
@@ -406,7 +405,7 @@ func (lm *LocalManager) Quit() {
 	}
 
 	binaryFilename := getBinaryFileName(lm.debug)
-	if err := shellOut(lm.logger, fmt.Sprintf("%v -s %v", binaryFilename, "quit")); err != nil {
+	if err := runCommand(lm.logger, binaryFilename, "-s", "quit"); err != nil {
 		nl.Fatalf(lm.logger, "Failed to quit nginx: %v", err)
 	}
 }
@@ -560,8 +559,7 @@ func verifyConfigVersion(httpClient *http.Client, configVersion int, timeout tim
 // AppProtectPluginStart starts the AppProtect plugin and sets AppProtect log level.
 func (lm *LocalManager) AppProtectPluginStart(appDone chan error, logLevel string) {
 	nl.Debugf(lm.logger, "Setting log level for App Protect - %s", logLevel)
-	appProtectLogLevelCmdfull := fmt.Sprintf("%v %v", appProtectLogLevelCmd, logLevel)
-	logLevelCmd := exec.Command("sh", "-c", appProtectLogLevelCmdfull) // #nosec G204
+	logLevelCmd := exec.CommandContext(context.Background(), appProtectLogLevelCmd, logLevel) // #nosec G204
 	if err := logLevelCmd.Run(); err != nil {
 		nl.Fatalf(lm.logger, "Failed to set log level for AppProtect: %v", err)
 	}
@@ -587,8 +585,7 @@ func (lm *LocalManager) AppProtectPluginStart(appDone chan error, logLevel strin
 // AppProtectPluginQuit gracefully ends AppProtect Agent.
 func (lm *LocalManager) AppProtectPluginQuit() {
 	nl.Debugf(lm.logger, "Quitting AppProtect Plugin")
-	killcmd := fmt.Sprintf("kill %d", lm.appProtectPluginPid)
-	if err := shellOut(lm.logger, killcmd); err != nil {
+	if err := terminateProcess(lm.appProtectPluginPid); err != nil {
 		nl.Fatalf(lm.logger, "Failed to quit AppProtect Plugin: %v", err)
 	}
 }
@@ -620,8 +617,7 @@ func (lm *LocalManager) IPRepdQuit() {
 		return
 	}
 	nl.Debugf(lm.logger, "Quitting iprepd")
-	killcmd := fmt.Sprintf("kill %d", lm.ipRepdPid)
-	if err := shellOut(lm.logger, killcmd); err != nil {
+	if err := terminateProcess(lm.ipRepdPid); err != nil {
 		nl.Fatalf(lm.logger, "Failed to quit iprepd: %v", err)
 	}
 }
@@ -629,8 +625,7 @@ func (lm *LocalManager) IPRepdQuit() {
 // AppProtectDosAgentQuit gracefully ends AppProtect Agent.
 func (lm *LocalManager) AppProtectDosAgentQuit() {
 	nl.Debugf(lm.logger, "Quitting AppProtectDos Agent")
-	killcmd := fmt.Sprintf("kill %d", lm.appProtectDosAgentPid)
-	if err := shellOut(lm.logger, killcmd); err != nil {
+	if err := terminateProcess(lm.appProtectDosAgentPid); err != nil {
 		nl.Fatalf(lm.logger, "Failed to quit AppProtect Agent: %v", err)
 	}
 }
@@ -639,34 +634,13 @@ func (lm *LocalManager) AppProtectDosAgentQuit() {
 func (lm *LocalManager) AppProtectDosAgentStart(apdaDone chan error, debug bool, maxDaemon int, maxWorkers int, memory int) {
 	nl.Debugf(lm.logger, "Starting AppProtectDos Agent")
 
-	// Perform installation by adminstall
-	appProtectDosAgentInstallCmdFull := appProtectDosAgentInstallCmd
-
-	if maxDaemon != 0 {
-		appProtectDosAgentInstallCmdFull += " -d " + strconv.Itoa(maxDaemon)
-	}
-
-	if maxWorkers != 0 {
-		appProtectDosAgentInstallCmdFull += " -w " + strconv.Itoa(maxWorkers)
-	}
-
-	if memory != 0 {
-		appProtectDosAgentInstallCmdFull += " -m " + strconv.Itoa(memory)
-	}
-
-	cmdInstall := exec.Command("sh", "-c", appProtectDosAgentInstallCmdFull)
+	cmdInstall := exec.CommandContext(context.Background(), appProtectDosAgentInstallCmd, appProtectDosInstallArgs(maxDaemon, maxWorkers, memory)...) // #nosec G204
 
 	if err := cmdInstall.Run(); err != nil {
 		nl.Fatalf(lm.logger, "Failed to install AppProtectDos: %v", err)
 	}
 
-	// case debug add debug flag to admd
-	appProtectDosAgentCmd := appProtectDosAgentStartCmd
-	if debug {
-		appProtectDosAgentCmd = appProtectDosAgentStartDebugCmd
-	}
-
-	cmd := exec.Command("sh", "-c", appProtectDosAgentCmd)
+	cmd := exec.CommandContext(context.Background(), appProtectDosAgentStartCmd, appProtectDosAgentArgs(debug)...) // #nosec G204
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stdout
 	if err := cmd.Start(); err != nil {
@@ -676,6 +650,28 @@ func (lm *LocalManager) AppProtectDosAgentStart(apdaDone chan error, debug bool,
 	go func() {
 		apdaDone <- cmd.Wait()
 	}()
+}
+
+func appProtectDosInstallArgs(maxDaemon, maxWorkers, memory int) []string {
+	var args []string
+	if maxDaemon != 0 {
+		args = append(args, "-d", strconv.Itoa(maxDaemon))
+	}
+	if maxWorkers != 0 {
+		args = append(args, "-w", strconv.Itoa(maxWorkers))
+	}
+	if memory != 0 {
+		args = append(args, "-m", strconv.Itoa(memory))
+	}
+	return args
+}
+
+func appProtectDosAgentArgs(debug bool) []string {
+	args := []string{"-d", "--standalone"}
+	if debug {
+		args = append(args, "--log", "debug")
+	}
+	return args
 }
 
 // AgentStart starts the NGINX Agent and sets the log level.
@@ -798,8 +794,7 @@ func buildAgentLabels(m *metadata.Labels, configLabels map[string]string) (strin
 // AgentQuit gracefully ends AppProtect Agent.
 func (lm *LocalManager) AgentQuit() {
 	nl.Debugf(lm.logger, "Quitting Agent")
-	killcmd := fmt.Sprintf("kill %d", lm.agentPid)
-	if err := shellOut(lm.logger, killcmd); err != nil {
+	if err := terminateProcess(lm.agentPid); err != nil {
 		nl.Fatalf(lm.logger, "Failed to quit Agent: %v", err)
 	}
 }

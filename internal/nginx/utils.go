@@ -9,29 +9,41 @@ import (
 	"os/exec"
 	"path"
 	"strings"
+	"syscall"
 
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 )
 
-func shellOut(l *slog.Logger, cmd string) (err error) {
+// runCommand executes name with args directly (no shell), so it works in images without /bin/sh.
+func runCommand(l *slog.Logger, name string, args ...string) error {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
-	nl.Debugf(l, "executing %s", cmd)
+	cmdline := strings.Join(append([]string{name}, args...), " ")
+	nl.Debugf(l, "executing %s", cmdline)
 
-	command := exec.Command("sh", "-c", cmd)
+	command := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // G204, G702: callers pass the nginx binary path and fixed arguments, never user input
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 
-	err = command.Start()
-	if err != nil {
-		return fmt.Errorf("failed to execute %v, err: %w", cmd, err)
+	if err := command.Start(); err != nil {
+		return fmt.Errorf("failed to execute %v, err: %w", cmdline, err)
 	}
 
-	err = command.Wait()
-	if err != nil {
-		return fmt.Errorf("command %v stdout: %q\nstderr: %q\nfinished with error: %w", cmd,
+	if err := command.Wait(); err != nil {
+		return fmt.Errorf("command %v stdout: %q\nstderr: %q\nfinished with error: %w", cmdline,
 			stdout.String(), stderr.String(), err)
+	}
+	return nil
+}
+
+// terminateProcess sends SIGTERM to pid, replacing a `kill <pid>` shell-out.
+func terminateProcess(pid int) error {
+	if pid <= 0 {
+		return fmt.Errorf("invalid pid %d", pid)
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		return fmt.Errorf("failed to send SIGTERM to pid %d: %w", pid, err)
 	}
 	return nil
 }

@@ -46,6 +46,11 @@ func TestHelmNICTemplate(t *testing.T) {
 			releaseName: "deployment-hpa-no-create",
 			namespace:   "default",
 		},
+		"deployment-readonly": {
+			valuesFile:  "testdata/deployment-readonly.yaml",
+			releaseName: "deployment-readonly",
+			namespace:   "default",
+		},
 		"daemonset": {
 			valuesFile:  "testdata/daemonset.yaml",
 			releaseName: "daemonset",
