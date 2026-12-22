@@ -175,7 +175,7 @@ spec:
       - name: init-{{ include "nginx-ingress.name" . }}
         image: {{ include "nginx-ingress.image" . }}
         imagePullPolicy: "{{ .Values.controller.image.pullPolicy }}"
-        command: ['cp', '-vdR', '/etc/nginx/.', '/mnt/etc']
+        command: ['/nginx-ingress', '-copy-nginx-config-to=/mnt/etc']
 {{- if .Values.controller.initContainerResources }}
         resources:
 {{ toYaml .Values.controller.initContainerResources | indent 10 }}
@@ -192,6 +192,9 @@ spec:
           capabilities:
             drop:
             - ALL
+            # /nginx-ingress has this file capability, so it can only run if the container may have it
+            add:
+            - NET_BIND_SERVICE
 {{- end }}
         volumeMounts:
         - mountPath: /mnt/etc

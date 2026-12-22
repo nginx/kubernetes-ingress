@@ -39,3 +39,5 @@ WAF_V5_VERSION = "5.16.4"
 PLM_VERSION = "5.16.4"
 # PLM chart source: a Helm repository URL or an oci:// registry path
 DEFAULT_PLM_HELM_REPO = "https://helm.nginx.com/stable"
+# Ephemeral container image that reads files from Ingress Controller pods, whose images can have no shell or cat
+FILE_READER_IMAGE = "busybox:1.37"

@@ -363,6 +363,7 @@ controller:
     #   - NET_BIND_SERVICE
 
   ## The security context for the Ingress Controller init container which is used when readOnlyRootFilesystem is set to true.
+  ## The init container runs /nginx-ingress, which has the NET_BIND_SERVICE file capability, so the context must allow it (drop ALL and add NET_BIND_SERVICE).
   initContainerSecurityContext: {}
 
   ## The resources for the Ingress Controller init container which is used when readOnlyRootFilesystem is set to true.

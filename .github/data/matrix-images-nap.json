@@ -143,6 +143,38 @@
       "platforms": "linux/amd64",
       "nap_modules": "waf",
       "tag_suffix": "-agent"
+    },
+    {
+      "build_os": "chisel-ubuntu-plus-nap-v5-agent",
+      "image": "nginx-ic-nap-v5/nginx-plus-ingress",
+      "target": "chisel-goreleaser",
+      "platforms": "linux/amd64",
+      "nap_modules": "waf",
+      "tag_suffix": "-chisel-agent"
+    },
+    {
+      "build_os": "chisel-ubuntu-plus-nap-v5-fips-agent",
+      "image": "nginx-ic-nap-v5/nginx-plus-ingress",
+      "target": "chisel-goreleaser",
+      "platforms": "linux/amd64",
+      "nap_modules": "waf",
+      "tag_suffix": "-chisel-fips-agent"
+    },
+    {
+      "build_os": "chisel-ubuntu-plus-nap-dos",
+      "image": "nginx-ic-dos/nginx-plus-ingress",
+      "target": "chisel-goreleaser",
+      "platforms": "linux/amd64",
+      "nap_modules": "dos",
+      "tag_suffix": "-chisel"
+    },
+    {
+      "build_os": "chisel-ubuntu-plus-nap-dos-fips",
+      "image": "nginx-ic-dos/nginx-plus-ingress",
+      "target": "chisel-goreleaser",
+      "platforms": "linux/amd64",
+      "nap_modules": "dos",
+      "tag_suffix": "-chisel-fips"
     }
   ]
 }

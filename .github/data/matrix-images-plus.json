@@ -27,6 +27,20 @@
       "platforms": "linux/arm64, linux/amd64",
       "target": "goreleaser",
       "tag_suffix": "-ubi"
+    },
+    {
+      "build_os": "chisel-ubuntu-plus",
+      "image": "nginx-ic/nginx-plus-ingress",
+      "platforms": "linux/arm64, linux/amd64",
+      "target": "chisel-goreleaser",
+      "tag_suffix": "-chisel"
+    },
+    {
+      "build_os": "chisel-ubuntu-plus-fips",
+      "image": "nginx-ic/nginx-plus-ingress",
+      "platforms": "linux/arm64, linux/amd64",
+      "target": "chisel-goreleaser",
+      "tag_suffix": "-chisel-fips"
     }
   ]
 }
