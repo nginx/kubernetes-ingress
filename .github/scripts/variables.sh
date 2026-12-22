@@ -65,18 +65,41 @@ get_k8s_latest_version() {
   echo "$K8S_LATEST_VERSION"
 }
 
-# Outputs docs_only=true if all changed files match doc paths (*.md, docs/**, examples/**)
-get_docs_only() {
-  non_doc_files=$(git diff --name-only HEAD^ | grep -Ev '(\.md$|^docs/|^examples/)')
-  if [ -z "$non_doc_files" ]; then
-    echo "docs_only=true"
+# Outputs non_code_only=true if every changed file is docs or repo tooling that no image build or test reads
+get_non_code_only() {
+  code_files=$(git diff --name-only HEAD^ | grep -Ev '(\.md$|^docs/|^examples/)' |
+    grep -Ev '^(\.pre-commit-config\.yaml|renovate\.json|\.github/ISSUE_TEMPLATE/.*)$')
+  if [ -z "$code_files" ]; then
+    echo "non_code_only=true"
   else
-    echo "docs_only=false"
+    echo "non_code_only=false"
   fi
 }
 
 get_lts_tags() {
   git tag --sort=-version:refname | grep -E -- '-lts-r[0-9]+' | awk -F'-r' '!seen[$1]++' | head -n3 | jq -R -s -c 'split("\n")[:-1]'
+}
+
+# Image tags to publish for release <version> on <date>: always X.Y.Z and X.Y.Z-date,
+# X.Y only if X.Y.Z is the newest X.Y.* release, latest only if it is the newest release.
+# The version itself counts even before its git tag exists, as during release-publish.
+get_release_tags() {
+  local version=$1 date=$2 short versions
+  if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! [[ $date =~ ^[0-9]{8}$ ]]; then
+    echo "ERROR: release_tags needs <X.Y.Z> <YYYYMMDD>, got '${version}' '${date}'" >&2
+    exit 2
+  fi
+  short=${version%.*}
+  versions=$( { git tag -l 'v*' | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p'; echo "$version"; } | sort -V)
+  local tags=("$version" "${version}-${date}")
+  if [ "$(awk -v p="${short}." 'index($0, p) == 1' <<< "$versions" | tail -n1)" = "$version" ]; then
+    tags+=("$short")
+  fi
+  if [ "$(tail -n1 <<< "$versions")" = "$version" ]; then
+    tags+=("latest")
+  fi
+  # No jq: pre-commit.ci has none, and the tags are already validated to [0-9.-] plus "latest".
+  printf '[%s]\n' "$(printf '"%s"\n' "${tags[@]}" | paste -sd, -)"
 }
 
 case $INPUT in
@@ -104,12 +127,17 @@ case $INPUT in
     echo "k8s_latest=$(get_k8s_latest_version)"
     ;;
 
-  docs_only)
-    get_docs_only
+  non_code_only)
+    get_non_code_only
     ;;
 
   lts_tags)
     echo "lts_tags=$(get_lts_tags)"
+    ;;
+
+  release_tags)
+    release_tags=$(get_release_tags "$2" "$3") || exit $?
+    echo "release_tags=${release_tags}"
     ;;
 
   *)

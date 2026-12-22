@@ -38,6 +38,7 @@ Before writing any comment, you must confirm the claim against actual code or co
 | "This will break at runtime" | Grep for at least one caller. Read the surrounding function. A missing nil check may already be guarded upstream. |
 | "This NGINX directive does/does not do X" | Look it up on <https://nginx.org/en/docs/> (or the NGINX Plus docs for Plus-only directives) **before** commenting. Quote the directive's context, default, and version. |
 | "This directive is allowed in this context" | Check the directive's `Context:` line in the nginx docs. `http`, `server`, `location`, `stream`, `upstream` are not interchangeable, and a wrong-context directive fails `nginx -t` at reload, not at build time. |
+| "This config fails the reload / routes wrong at runtime" | Local reviews: reproduce it with the `nic-verify` skill and quote the failing state, event or response. The bot can't run a cluster: cite the nginx docs page instead, or drop the finding. |
 | "This is not how NIC exposes this feature" | Check <https://docs.nginx.com/nginx-ingress-controller/> and the existing annotation / CRD field for the same capability before claiming a new API is redundant or misnamed. |
 
 If verification is impractical (e.g. it requires running the CI), drop the finding. Do not file it with a hedge.
@@ -76,15 +77,18 @@ Downgrade or drop a finding when any of these apply:
 ## Review workflow
 
 1. **Read the PR title, description, and linked issue.** Understand intent before reading the diff.
-2. **Get the diff.** Locally: `git diff origin/main...HEAD` or `gh pr diff <n>`. In agent context, use the `get_changed_files` tool.
-3. **Classify the change** using the table below to pick the right sub-skills.
-4. **Read the surrounding code**, not just the diff hunks, context often lives in the same file just outside the hunk.
-5. **Verify NGINX / NIC semantics upstream** for any change that reaches a `.tmpl` file, an annotation, or a CRD field -- see the source table above.
-6. **Walk the review dimensions** in order (Security -> Correctness -> Architecture -> Tests -> Build/chart/CI -> Docs and Examples), loading the referenced skills for depth.
-7. **Verify claims before commenting.** Grep for the symbol, read the referenced file, run `make lint`/`make test` if in doubt.
-8. **Run the completeness gate** below before writing anything.
-9. **Produce the review** in the Output Format below.
-10. **Clean up.** Leave no trace of the review -- see below.
+2. **Check if the PR is part of a stack** using `gh` CLI, `gh api`, or `gh stack` (`gh extension install github/gh-stack`).
+   - **Interactive / local**: If stacked and unspecified, show the stack chain and ask whether to review **this PR only** (`origin/<baseRefName>...<headRefName>`) or the **full stack** (`origin/main...<stack-tip>`).
+   - **Unattended / bot**: Review **this PR only** (`origin/<baseRefName>...<headRefName>`), using sibling PRs in the stack for context and cross-layer completeness checks.
+3. **Get the diff.** Locally: `gh pr diff <n>` or `git diff origin/<base>...HEAD`. In agent context, use the `get_changed_files` tool (or `gh pr diff` / `git diff origin/<base>...HEAD` when stacked).
+4. **Classify the change** using the table below to pick the right sub-skills.
+5. **Read the surrounding code**, not just the diff hunks, context often lives in the same file just outside the hunk.
+6. **Verify NGINX / NIC semantics upstream** for any change that reaches a `.tmpl` file, an annotation, or a CRD field -- see the source table above.
+7. **Walk the review dimensions** in order (Security -> Correctness -> Architecture -> Tests -> Build/chart/CI -> Docs and Examples), loading the referenced skills for depth. For a risky diff, finish with the challenge pass.
+8. **Verify claims before commenting.** Grep for the symbol, read the referenced file, run `make lint`/`make test` if in doubt.
+9. **Run the completeness gate** below before writing anything.
+10. **Produce the review** in the Output Format below.
+11. **Clean up.** Leave no trace of the review -- see below.
 
 ### Local checkout and cleanup
 
@@ -142,7 +146,7 @@ These recur in NIC. The verdict is settled -- do not re-litigate it per PR.
 | GitHub Action pinned to a tag or branch instead of a SHA | Blocking -- supply chain |
 | New workflow job missing its `github.repository` gate | Blocking -- `validate-workflow-gating.sh` fails and the job would run on forks |
 | `docker build` step added to a publish-stage workflow | Blocking -- violates the internal/public repo split |
-| User-controlled string reaching NGINX config with no `containsDangerousChars()`/`ValidateEscapedString()` guard | Blocking -- injection |
+| User-controlled string reaching NGINX config with no `ContainsDangerousChars()`/`ValidateEscapedString()` guard | Blocking -- injection |
 | Security or validation path changed with no negative test | Blocking |
 | Error not wrapped with `%w` | Non-blocking -- **unless** a caller uses `errors.Is`/`errors.As` on it, then Blocking |
 | `//nolint:gosec` without a same-line justification | Non-blocking |
@@ -177,9 +181,9 @@ Before producing output, confirm you have checked each row that the diff touches
 | New `@pytest.mark.<name>` | Marker registered in `pyproject.toml` (`--strict-markers` is on) |
 | Imports / dependencies | `go.mod` and `go.sum` tidy |
 | `.github/workflows/**` | Correct `github.repository` gate for the stage (internal repo builds, public repo publishes), pinned action SHAs, matrix JSON in sync |
-| A new user-controlled string reaching NGINX config | A `containsDangerousChars()` / `ValidateEscapedString()` guard **and** a negative test |
+| A new user-controlled string reaching NGINX config | A `ContainsDangerousChars()` / `ValidateEscapedString()` guard **and** a negative test |
 
-An unmet row is Blocking unless the Fixed verdicts table above assigns it a lower severity. Cite the missing artifact by path.
+An unmet row is Blocking unless the Fixed verdicts table above assigns it a lower severity, or (when reviewing a single PR in a stack) the missing layer is intentionally split into a sibling PR in the stack. Cite the missing artifact by path.
 
 ## Change type classification
 
@@ -237,6 +241,7 @@ Walk these in order. Each dimension names the concerns to keep in mind; **load t
 - Validation or security-path change without a negative test -> block.
 - Template change with **no** snapshot diff -> block. The fixture does not exercise the new branch, so the directive is unverified. Asking for `make test-update-snaps` is not enough on its own -- the author must add a fixture that sets the new field first.
 - Template change with a snapshot diff -> read the diff. Confirm the directive renders in the correct block (`http` / `server` / `location` / `stream`) and in the golden files for every edition the feature supports. A shared directive must appear in both OSS and Plus output; a Plus-only directive must appear in the Plus golden files **only** -- finding one in OSS output is blocking.
+- A new directive whose context or arguments you can't settle from the nginx docs and the snapshot: in a local review, run it with the `nic-verify` skill before rating it. A reload failure there is Blocking.
 - Load `nic-testing` for the patterns (table-driven, snapshot, helmunit, pytest markers).
 
 ### Build, chart, CI
@@ -251,6 +256,19 @@ Walk these in order. Each dimension names the concerns to keep in mind; **load t
 - Table separator rows are `| --- | --- |` (MD060).
 - Skill front matter needs `name:` and `description:`, and the description must state **when** to invoke the skill.
 - Links in reviewed docs must resolve to real workspace paths.
+- Skill changes: every path, `make` target and function the skill names must exist -- grep for each one. A PR that changes user-visible behaviour in an area with a `.github/skills/nic-verify/references/` file should update that file.
+
+### Challenge pass
+
+For a risky diff (templates, validation, `internal/k8s/**`, workflows that hold secrets), make one more pass in which you try to break the change rather than read it:
+
+- **Inputs**: which value of each new field, annotation or ConfigMap key fails the reload, escapes its directive, or reaches a Plus-only path on OSS?
+- **Placement**: is the logic in the layer `nic-structure` assigns it, and does every sibling carry it: the OSS/Plus template pair, the v1/v2 pipeline, the deployment/daemonset/statefulset templates?
+- **Necessity**: what could be deleted without losing the stated purpose? Report it only when you can name the cost it adds, such as a second code path to keep in sync or a flag nothing sets. Otherwise drop it, as the Fixed verdicts table does for "could be better".
+
+Findings from this pass go through the same rules as any other: verify, then rate with the severity ladder, or drop.
+
+Local reviews of high-risk diffs can also ask a model from a different family for a second opinion. Treat its findings as leads to verify, never as findings to copy. The bot skips this step.
 
 ---
 

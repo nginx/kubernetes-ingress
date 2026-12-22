@@ -17,6 +17,8 @@ type JWTAuthApplyConfiguration struct {
 	JwksURI *string `json:"jwksURI,omitempty"`
 	// Enables in-memory caching of JWKS (JSON Web Key Sets) that are obtained from the jwksURI and sets a valid time for expiration.
 	KeyCache *string `json:"keyCache,omitempty"`
+	// Enables reloading of cached JWKS keys before keyCache expires when a token contains a nonempty key ID (kid) not found in the cache. Requires jwksURI and a non-zero keyCache. Default is false.
+	RefreshOnMiss *bool `json:"refreshOnMiss,omitempty"`
 	// Enables SNI (Server Name Indication) for the JWT policy. This is useful when the remote server requires SNI to serve the correct certificate.
 	SNIEnabled *bool `json:"sniEnabled,omitempty"`
 	// The SNI name to use when connecting to the remote server. If not set, the hostname from the ``jwksURI`` will be used.
@@ -27,6 +29,8 @@ type JWTAuthApplyConfiguration struct {
 	TrustedCertSecret *string `json:"trustedCertSecret,omitempty"`
 	// Sets the verification depth in the JWKS server certificates chain. The default is 1.
 	SSLVerifyDepth *int `json:"sslVerifyDepth,omitempty"`
+	// Claim-based authorization rules, evaluated after the JWT signature and expiry have been validated. Requests that fail the rules are rejected with authorization.errorCode.
+	Authorization *JWTAuthorizationApplyConfiguration `json:"authorization,omitempty"`
 }
 
 // JWTAuthApplyConfiguration constructs a declarative configuration of the JWTAuth type for use with
@@ -75,6 +79,14 @@ func (b *JWTAuthApplyConfiguration) WithKeyCache(value string) *JWTAuthApplyConf
 	return b
 }
 
+// WithRefreshOnMiss sets the RefreshOnMiss field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the RefreshOnMiss field is set to the value of the last call.
+func (b *JWTAuthApplyConfiguration) WithRefreshOnMiss(value bool) *JWTAuthApplyConfiguration {
+	b.RefreshOnMiss = &value
+	return b
+}
+
 // WithSNIEnabled sets the SNIEnabled field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the SNIEnabled field is set to the value of the last call.
@@ -112,5 +124,13 @@ func (b *JWTAuthApplyConfiguration) WithTrustedCertSecret(value string) *JWTAuth
 // If called multiple times, the SSLVerifyDepth field is set to the value of the last call.
 func (b *JWTAuthApplyConfiguration) WithSSLVerifyDepth(value int) *JWTAuthApplyConfiguration {
 	b.SSLVerifyDepth = &value
+	return b
+}
+
+// WithAuthorization sets the Authorization field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Authorization field is set to the value of the last call.
+func (b *JWTAuthApplyConfiguration) WithAuthorization(value *JWTAuthorizationApplyConfiguration) *JWTAuthApplyConfiguration {
+	b.Authorization = value
 	return b
 }

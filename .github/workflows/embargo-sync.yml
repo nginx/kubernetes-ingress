@@ -1,0 +1,123 @@
+name: "Sync public branches into embargo branches"
+run-name: Embargo sync of "${{ inputs.target }}" by @${{ github.actor }}
+
+# Opens a PR per mapping in vars.MIRROR_SYNC_BRANCHES that merges the mirrored public
+# branch (target, e.g. main) into its embargo branch (source, e.g. embargo/main).
+# Each PR comes from embargo/work-sync-<target>, which starts at the public branch tip.
+# Clean merges get the embargo branch merged in too, so the PR is already up to date;
+# conflicting ones open as a draft to be resolved by hand on that branch.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Public branch to sync (e.g. main, release-5.8), or all"
+        required: true
+        default: all
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: "Open embargo sync PRs"
+    if: github.repository == 'nginx/kubernetes-ingress-internal'
+    runs-on: ${{ vars.RUNNER || 'aw-ubuntu-24.04-amd64' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # An app token, not GITHUB_TOKEN: PRs opened with GITHUB_TOKEN do not trigger CI,
+      # so the required Final CI Results check would never report.
+      - name: Generate GitHub App token
+        id: app_token
+        uses: ./.github/actions/github-app-token
+        with:
+          azure-client-id: ${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
+          app: nginx-bot-nic-create-pr-app
+
+      - name: Merge and open PRs
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          BRANCH_MAPPINGS: ${{ vars.MIRROR_SYNC_BRANCHES }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+
+          mappings=$(jq -c --arg t "$TARGET" '.[] | select($t == "all" or .target == $t)' <<< "$BRANCH_MAPPINGS")
+          if [ -z "$mappings" ]; then
+            echo "::error::'$TARGET' is not a target in MIRROR_SYNC_BRANCHES"
+            exit 1
+          fi
+
+          status=0
+          while read -r mapping; do
+            embargo=$(jq -r .source <<< "$mapping")
+            public=$(jq -r .target <<< "$mapping")
+            work="embargo/work-sync-${public}"
+            echo "::group::${public} -> ${embargo}"
+
+            if git merge-base --is-ancestor "origin/${public}" "origin/${embargo}"; then
+              echo "${embargo} already contains ${public}"
+              echo "- \`${public}\` → \`${embargo}\`: already up to date" >> "$GITHUB_STEP_SUMMARY"
+              echo "::endgroup::"; continue
+            fi
+
+            existing=$(gh pr list --head "$work" --base "$embargo" --state open --json url --jq '.[0].url // empty')
+            if [ -n "$existing" ]; then
+              # Someone may be resolving conflicts on this branch; never overwrite it.
+              echo "::warning::${existing} is still open; merge or close it first"
+              echo "- \`${public}\` → \`${embargo}\`: skipped, ${existing} still open" >> "$GITHUB_STEP_SUMMARY"
+              echo "::endgroup::"; continue
+            fi
+
+            git checkout -q -B "$work" "origin/${public}"
+            title="Merge ${public} into ${embargo}"
+            if git merge --no-ff --no-edit -m "$title" "origin/${embargo}"; then
+              draft=()
+              body="Merges \`${public}\` into \`${embargo}\`. Opened by the [embargo sync run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+            else
+              git merge --abort
+              git checkout -q -B "$work" "origin/${public}"
+              draft=(--draft)
+              body=$(cat <<EOF
+          Merges \`${public}\` into \`${embargo}\`. Opened by the [embargo sync run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+          **Conflicts.** Resolve them on this branch, then mark the PR ready for review:
+
+          \`\`\`sh
+          git fetch origin
+          git switch -C ${work} origin/${work}
+          git merge origin/${embargo}
+          # resolve, git add, git commit
+          git push origin ${work}
+          \`\`\`
+          EOF
+              )
+            fi
+
+            git push --force origin "$work"
+            if url=$(gh pr create "${draft[@]}" --base "$embargo" --head "$work" --title "$title" --body "$body"); then
+              echo "- \`${public}\` → \`${embargo}\`: ${url}${draft:+ (draft, conflicts)}" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::Could not open PR for ${work}"
+              status=1
+            fi
+            echo "::endgroup::"
+          done <<< "$mappings"
+          exit $status
