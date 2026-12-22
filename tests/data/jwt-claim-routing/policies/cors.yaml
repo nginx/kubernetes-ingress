@@ -1,0 +1,8 @@
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: cors-routing
+spec:
+  cors:
+    allowOrigin: ["https://example.com"]
+    allowMethods: ["GET"]
