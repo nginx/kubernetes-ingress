@@ -231,7 +231,7 @@ type VariableNamer struct {
 
 // NewVSVariableNamer creates a new namer for a VirtualServer.
 func NewVSVariableNamer(virtualServer *conf_v1.VirtualServer) *VariableNamer {
-	safeNsName := strings.ReplaceAll(fmt.Sprintf("%s_%s", virtualServer.Namespace, virtualServer.Name), "-", "_")
+	safeNsName := variableSafeName(virtualServer.Namespace + "/" + virtualServer.Name)
 	return &VariableNamer{
 		safeNsName: safeNsName,
 	}

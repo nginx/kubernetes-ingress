@@ -83,12 +83,13 @@ func generateJWTAuthorization(authz *conf_v1.JWTAuthorization, polNamespace, pol
 // The name includes the parent and the policy: without the parent, VirtualServers sharing a
 // policy would emit duplicate maps, and without the policy, routes with different JWT policies would collide.
 func generateJWTAuthzVariable(owner policyOwnerDetails, polNamespace, polName string) string {
-	return "$" + jwtVariableSafe(fmt.Sprintf("jwt_authz_%s_%s_%s_%s_%s",
-		owner.parentNamespace, owner.parentName, owner.parentType, polNamespace, polName))
+	return "$" + jwtVariableSafe(fmt.Sprintf("jwt_authz_%s_%s_%s",
+		variableSafeName(owner.parentNamespace+"/"+owner.parentName), owner.parentType,
+		variableSafeName(polNamespace+"/"+polName)))
 }
 
 func generateJWTAuthzNoneVariable(vsNamespace, vsName string) string {
-	return "$" + jwtVariableSafe(fmt.Sprintf("jwt_authz_none_%s_%s", vsNamespace, vsName))
+	return "$" + jwtVariableSafe("jwt_authz_none_"+variableSafeName(vsNamespace+"/"+vsName))
 }
 
 func generateJWTAuthzNoneMap(variable string) version2.Map {

@@ -1,0 +1,8 @@
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: cors-policy.v1
+spec:
+  cors:
+    allowOrigin:
+    - "https://*.example.com"

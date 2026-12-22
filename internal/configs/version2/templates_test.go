@@ -204,6 +204,16 @@ func TestExecuteVirtualServerTemplate_RendersTemplateWithRateLimitJWTClaim(t *te
 	t.Log(string(got))
 }
 
+func TestExecuteVirtualServerTemplate_RendersTemplateWithRateLimitJWTClaimForDottedName(t *testing.T) {
+	t.Parallel()
+	executor := newTmplExecutorNGINXPlus(t)
+	got, err := executor.ExecuteVirtualServerTemplate(&virtualServerCfgWithRateLimitJWTClaimDottedName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps.MatchSnapshot(t, string(got))
+}
+
 func TestExecuteVirtualServerTemplate_RendersPlusTemplateWithJWTAuthorizationMaps(t *testing.T) {
 	t.Parallel()
 	executor := newTmplExecutorNGINXPlus(t)
@@ -3393,6 +3403,58 @@ var (
 			LimitReqOptions: LimitReqOptions{
 				LogLevel:   "error",
 				RejectCode: 503,
+			},
+		},
+	}
+
+	// Names generated for VirtualServer "default/cafe.v1" and Policy "default/rate-limit.gold".
+	virtualServerCfgWithRateLimitJWTClaimDottedName = VirtualServerConfig{
+		LimitReqZones: []LimitReqZone{
+			{
+				ZoneName: "pol_rl_default_rate_limit.gold_default_cafe.v1_vs", Rate: "10r/s", ZoneSize: "10M",
+				Key: "$pol_rl_default_rate_limit_gold_default_cafe_v1_vs_b5732733_",
+			},
+		},
+		AuthJWTClaimSets: []AuthJWTClaimSet{
+			{
+				Variable: "$jwt_default_cafe_v1_89983ead__vs_user_details_level",
+				Claim:    "user_details level",
+			},
+		},
+		Maps: []Map{
+			{
+				Source:   "$jwt_default_cafe_v1_89983ead__vs_user_details_level",
+				Variable: "$rl_default_cafe_v1_89983ead__vs_group_user_details_level_spec_Lw",
+				Parameters: []Parameter{
+					{
+						Value:  "Gold",
+						Result: "rl_default_cafe.v1_vs_match_gold",
+					},
+				},
+			},
+			{
+				Source:   "$rl_default_cafe_v1_89983ead__vs_group_user_details_level_spec_Lw",
+				Variable: "$pol_rl_default_rate_limit_gold_default_cafe_v1_vs_b5732733_",
+				Parameters: []Parameter{
+					{
+						Value:  "default",
+						Result: "''",
+					},
+					{
+						Value:  "rl_default_cafe.v1_vs_match_gold",
+						Result: "Val$jwt_claim_sub",
+					},
+				},
+			},
+		},
+		Server: Server{
+			ServerName:   "example.com",
+			StatusZone:   "example.com",
+			ServerTokens: "off",
+			LimitReqs: []LimitReq{
+				{
+					ZoneName: "pol_rl_default_rate_limit.gold_default_cafe.v1_vs",
+				},
 			},
 		},
 	}

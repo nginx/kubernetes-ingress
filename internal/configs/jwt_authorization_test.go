@@ -613,7 +613,7 @@ func TestGenerateJWTAuthzNone(t *testing.T) {
 	t.Parallel()
 
 	variable := generateJWTAuthzNoneVariable("my-ns", "cafe.example")
-	if variable != "$jwt_authz_none_my_ns_cafe_example" {
+	if variable != "$jwt_authz_none_my_ns_cafe_example_4ffd2afa_" {
 		t.Errorf("generateJWTAuthzNoneVariable() = %q", variable)
 	}
 	if other := generateJWTAuthzNoneVariable("my-ns", "tea"); other == variable {

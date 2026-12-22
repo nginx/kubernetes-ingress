@@ -1124,7 +1124,7 @@ func TestGenerateAuthJwtClaimSetVariable(t *testing.T) {
 				parentName:      "cafe.example-vs",
 				parentType:      "vs",
 			},
-			expected: "$jwt_my_ns_cafe_example_vs_vs_iss",
+			expected: "$jwt_my_ns_cafe_example_vs_e45f7886__vs_iss",
 		},
 	}
 

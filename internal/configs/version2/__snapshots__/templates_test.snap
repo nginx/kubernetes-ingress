@@ -4856,6 +4856,40 @@ server {
 
 ---
 
+[TestExecuteVirtualServerTemplate_RendersTemplateWithRateLimitJWTClaimForDottedName - 1]
+
+auth_jwt_claim_set $jwt_default_cafe_v1_89983ead__vs_user_details_level user_details level;
+map $jwt_default_cafe_v1_89983ead__vs_user_details_level $rl_default_cafe_v1_89983ead__vs_group_user_details_level_spec_Lw {
+    Gold rl_default_cafe.v1_vs_match_gold;
+}
+map $rl_default_cafe_v1_89983ead__vs_group_user_details_level_spec_Lw $pol_rl_default_rate_limit_gold_default_cafe_v1_vs_b5732733_ {
+    default '';
+    rl_default_cafe.v1_vs_match_gold Val$jwt_claim_sub;
+}
+limit_req_zone $pol_rl_default_rate_limit_gold_default_cafe_v1_vs_b5732733_ zone=pol_rl_default_rate_limit.gold_default_cafe.v1_vs:10M rate=10r/s;
+
+server {
+    listen 80;
+    listen [::]:80;
+
+
+    server_name example.com;
+    status_zone "example.com";
+    set $resource_type "virtualserver";
+    set $resource_name "";
+    set $resource_namespace "";
+    set $service "-";
+
+    server_tokens "off";
+    limit_req zone=pol_rl_default_rate_limit.gold_default_cafe.v1_vs;
+
+    
+
+    
+}
+
+---
+
 [TestExecuteVirtualServerTemplate_RendersTemplateWithRateLimitVariableAPIKey - 1]
 
 map $apikey_client_name $rl_default_cafe_variable_apikey_client_name_route_L3RlYQ {

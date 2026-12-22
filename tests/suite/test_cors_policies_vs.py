@@ -2,8 +2,12 @@ import pytest
 import requests
 from settings import TEST_DATA
 from suite.utils.policy_resources_utils import create_policy_from_yaml, delete_policy
-from suite.utils.resources_utils import wait_before_test
-from suite.utils.vs_vsr_resources_utils import delete_and_create_vs_from_yaml
+from suite.utils.resources_utils import retry_get_until_status_code, wait_before_test
+from suite.utils.vs_vsr_resources_utils import (
+    create_virtual_server_from_yaml,
+    delete_and_create_vs_from_yaml,
+    delete_virtual_server,
+)
 
 std_vs_src = f"{TEST_DATA}/virtual-server/standard/virtual-server.yaml"
 cors_pol_simple_src = f"{TEST_DATA}/cors/policies/cors-policy-simple.yaml"
@@ -12,6 +16,8 @@ cors_vs_simple_spec_src = f"{TEST_DATA}/cors/spec/virtual-server-cors-simple-spe
 cors_vs_wildcard_spec_src = f"{TEST_DATA}/cors/spec/virtual-server-cors-wildcard-spec.yaml"
 cors_vs_simple_route_src = f"{TEST_DATA}/cors/route/virtual-server-cors-simple-route.yaml"
 cors_vs_wildcard_route_src = f"{TEST_DATA}/cors/route/virtual-server-cors-wildcard-route.yaml"
+cors_pol_dotted_name_src = f"{TEST_DATA}/cors/policies/cors-policy-dotted-name.yaml"
+cors_vs_dotted_name_src = f"{TEST_DATA}/cors/route/virtual-server-cors-dotted-name.yaml"
 
 
 @pytest.mark.policies
@@ -246,3 +252,29 @@ class TestCORSPolicies:
         delete_and_create_vs_from_yaml(
             kube_apis.custom_objects, virtual_server_setup.vs_name, std_vs_src, test_namespace
         )
+
+    def test_cors_policy_dotted_names(
+        self,
+        kube_apis,
+        ingress_controller_prerequisites,
+        crd_ingress_controller,
+        virtual_server_setup,
+        test_namespace,
+    ):
+        """
+        Test that a VirtualServer and a CORS policy with '.' in their names load
+        """
+        pol_name = create_policy_from_yaml(kube_apis.custom_objects, cors_pol_dotted_name_src, test_namespace)
+        vs_name = create_virtual_server_from_yaml(kube_apis.custom_objects, cors_vs_dotted_name_src, test_namespace)
+        try:
+            resp = retry_get_until_status_code(
+                virtual_server_setup.backend_1_url,
+                None,
+                200,
+                headers={"host": "dotted-name.example.com", "Origin": "https://api.example.com"},
+            )
+            assert resp.status_code == 200
+            assert resp.headers.get("Access-Control-Allow-Origin") == "https://api.example.com"
+        finally:
+            delete_virtual_server(kube_apis.custom_objects, vs_name, test_namespace)
+            delete_policy(kube_apis.custom_objects, pol_name, test_namespace)
