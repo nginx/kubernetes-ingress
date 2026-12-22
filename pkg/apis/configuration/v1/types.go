@@ -398,6 +398,16 @@ type Condition struct {
 	Argument string `json:"argument"`
 	// The name of an NGINX variable. Must start with $.
 	Variable string `json:"variable"`
+	// The path of a JWT claim. Nested claims are separated by ".", for example realm_access.roles. The claim is read from the token after it is validated by the JWT policy of the route. Requires NGINX Plus and a JWT policy.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$`
+	JWTClaimPath string `json:"jwtClaim,omitempty"`
+	// The name of a JWT JOSE header, for example kid. The header is read from the token after it is validated by the JWT policy of the route. Requires NGINX Plus and a JWT policy.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_]+$`
+	JWTHeader string `json:"jwtHeader,omitempty"`
 	// The value to match the condition against.
 	Value string `json:"value"`
 }

@@ -258,6 +258,65 @@ func TestCRDSchemaGateJWTClaimValues(t *testing.T) {
 	}
 }
 
+// TestCRDSchemaGateJWTConditions covers the JWT claim routing scenarios S23 and S24 at the API server: the
+// VirtualServer and VirtualServerRoute CRDs repeat the controller's checks on condition.jwtClaim and
+// condition.jwtHeader. The objects are built as unstructured maps, so an explicit empty string reaches the
+// schema the way a user's `jwtClaim: ""` would.
+func TestCRDSchemaGateJWTConditions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		condition map[string]any
+		admit     bool
+	}{
+		{"top-level claim", map[string]any{"jwtClaim": "sub", "value": "alice"}, true},
+		{"nested claim with hyphen", map[string]any{"jwtClaim": "user-details.level", "value": "~^Premium$"}, true},
+		{"253 character claim", map[string]any{"jwtClaim": strings.Repeat("a", 253)}, true},
+		{"header", map[string]any{"jwtHeader": "kid", "value": "0001"}, true},
+		{"condition without JWT fields", map[string]any{"header": "x-user", "value": "a"}, true},
+		{"empty claim", map[string]any{"jwtClaim": ""}, false},
+		{"claim with empty segment", map[string]any{"jwtClaim": "a..b"}, false},
+		{"claim with leading dot", map[string]any{"jwtClaim": ".a"}, false},
+		{"claim with dollar", map[string]any{"jwtClaim": "a$b"}, false},
+		{"claim with semicolon", map[string]any{"jwtClaim": "a;b"}, false},
+		{"claim with space", map[string]any{"jwtClaim": "a b"}, false},
+		{"claim with slash", map[string]any{"jwtClaim": "a/b"}, false},
+		{"254 character claim", map[string]any{"jwtClaim": strings.Repeat("a", 254)}, false},
+		{"empty header", map[string]any{"jwtHeader": ""}, false},
+		{"header with hyphen", map[string]any{"jwtHeader": "a-b"}, false},
+		{"header with dot", map[string]any{"jwtHeader": "a.b"}, false},
+		{"header with semicolon", map[string]any{"jwtHeader": "a;b"}, false},
+	}
+
+	for _, crd := range []struct{ path, routesKey string }{
+		{"../../config/crd/bases/k8s.nginx.org_virtualservers.yaml", "routes"},
+		{"../../config/crd/bases/k8s.nginx.org_virtualserverroutes.yaml", "subroutes"},
+	} {
+		gate := newCRDSchemaGate(t, crd.path)
+		for _, tc := range tests {
+			t.Run(crd.routesKey+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				obj := map[string]any{"spec": map[string]any{
+					"host": "cafe.example.com",
+					crd.routesKey: []any{map[string]any{
+						"path":    "/coffee",
+						"action":  map[string]any{"pass": "coffee"},
+						"matches": []any{map[string]any{"conditions": []any{tc.condition}, "action": map[string]any{"pass": "coffee"}}},
+					}},
+				}}
+				errs := apiextvalidation.ValidateCustomResource(nil, obj, gate.validator)
+				if tc.admit && len(errs) > 0 {
+					t.Errorf("the CRD rejected %v: %v", tc.condition, errs.ToAggregate())
+				}
+				if !tc.admit && len(errs) == 0 {
+					t.Errorf("the CRD admitted %v", tc.condition)
+				}
+			})
+		}
+	}
+}
+
 // TestCRDSchemaGateAuthResponseHeaders covers the scenario "Invalid lists are
 // rejected" of the ExternalAuth response headers design at the API server: the
 // shipped CRD admits valid lists, and rejects invalid ones naming the rule that
