@@ -392,9 +392,35 @@ type Distribution struct {
 }
 
 // InternalRedirectLocation defines a location for internally redirecting requests to named locations.
+//
+// When ValidateBeforeRouting is set, the route matches on JWT claims: the location enforces the route's
+// policies in the ACCESS phase and routes afterwards with try_files, so claims are only read from a
+// validated token. The policy fields have the same names as on Location so that the template defines
+// rendering them work with both.
 type InternalRedirectLocation struct {
-	Path        string
-	Destination string
+	Path                  string
+	Destination           string
+	ValidateBeforeRouting bool
+	PoliciesErrorReturn   *Return
+	Allow                 []string
+	Deny                  []string
+	LimitReqOptions       LimitReqOptions
+	LimitReqs             []LimitReq
+	LimitConnOptions      LimitConnOptions
+	LimitConns            []LimitConn
+	JWTAuth               *JWTAuth
+	JWTRequireReset       string
+	ExternalAuth          *ExternalAuth
+	BasicAuth             *BasicAuth
+	APIKey                *APIKey
+	WAF                   *WAF
+	Dos                   *Dos
+	AddHeaders            []AddHeader
+	CORSEnabled           bool
+	HSTS                  *HSTS
+	AddHeaderInherit      string
+	ErrorPages            []ErrorPage
+	GRPCErrorPages        bool
 }
 
 // Map defines a map.
