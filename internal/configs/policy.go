@@ -1188,11 +1188,10 @@ func (p *policiesCfg) addAPIKeyConfig(
 	p.APIKey.Clients = generateAPIKeyClients(secretRef.Secret.Data)
 
 	mapName := fmt.Sprintf(
-		"apikey_auth_client_name_%s_%s_%s_%s",
-		rfc1123ToSnake(ownerDetails.parentNamespace),
-		rfc1123ToSnake(ownerDetails.parentName),
+		"apikey_auth_client_name_%s_%s_%s",
+		variableSafeName(ownerDetails.parentNamespace+"/"+ownerDetails.parentName),
 		rfc1123ToSnake(ownerDetails.parentType),
-		strings.Split(rfc1123ToSnake(polKey), "/")[1],
+		variableSafeName(strings.Split(polKey, "/")[1]),
 	)
 	p.APIKey.Key = &version2.APIKey{
 		Header:  apiKey.SuppliedIn.Header,
@@ -1347,38 +1346,31 @@ func generateCORSVariableName(polKey string, ownerDetails policyOwnerDetails) st
 	polNamespace, polName, ok := strings.Cut(polKey, "/")
 	if !ok || polNamespace == "" || polName == "" {
 		if parentNamespace == ownerNamespace && parentName == ownerName {
-			return fmt.Sprintf("cors_origin_%s_%s_%s", rfc1123ToSnake(parentNamespace), rfc1123ToSnake(parentName), rfc1123ToSnake(parentType))
+			return fmt.Sprintf("cors_origin_%s_%s", variableSafeName(parentNamespace+"/"+parentName), rfc1123ToSnake(parentType))
 		}
 		return fmt.Sprintf(
-			"cors_origin_%s_%s_%s_%s_%s",
-			rfc1123ToSnake(parentNamespace),
-			rfc1123ToSnake(parentName),
+			"cors_origin_%s_%s_%s",
+			variableSafeName(parentNamespace+"/"+parentName),
 			rfc1123ToSnake(parentType),
-			rfc1123ToSnake(ownerNamespace),
-			rfc1123ToSnake(ownerName),
+			variableSafeName(ownerNamespace+"/"+ownerName),
 		)
 	}
 
 	if parentNamespace == ownerNamespace && parentName == ownerName {
 		return fmt.Sprintf(
-			"cors_origin_%s_%s_%s_%s_%s",
-			rfc1123ToSnake(parentNamespace),
-			rfc1123ToSnake(parentName),
+			"cors_origin_%s_%s_%s",
+			variableSafeName(parentNamespace+"/"+parentName),
 			rfc1123ToSnake(parentType),
-			rfc1123ToSnake(polNamespace),
-			rfc1123ToSnake(polName),
+			variableSafeName(polKey),
 		)
 	}
 
 	return fmt.Sprintf(
-		"cors_origin_%s_%s_%s_%s_%s_%s_%s",
-		rfc1123ToSnake(parentNamespace),
-		rfc1123ToSnake(parentName),
+		"cors_origin_%s_%s_%s_%s",
+		variableSafeName(parentNamespace+"/"+parentName),
 		rfc1123ToSnake(parentType),
-		rfc1123ToSnake(ownerNamespace),
-		rfc1123ToSnake(ownerName),
-		rfc1123ToSnake(polNamespace),
-		rfc1123ToSnake(polName),
+		variableSafeName(ownerNamespace+"/"+ownerName),
+		variableSafeName(polKey),
 	)
 }
 
@@ -1823,9 +1815,8 @@ func generateGroupedLimitReqZone(
 		)
 
 		lrz.GroupVariable = rfc1123ToSnake(fmt.Sprintf(
-			"$rl_%s_%s_%s_group_%s_%s_%s",
-			ownerDetails.parentNamespace,
-			ownerDetails.parentName,
+			"$rl_%s_%s_group_%s_%s_%s",
+			variableSafeName(ownerDetails.parentNamespace+"/"+ownerDetails.parentName),
 			ownerDetails.parentType,
 			strings.ToLower(
 				strings.Join(
@@ -1835,7 +1826,7 @@ func generateGroupedLimitReqZone(
 			context,
 			encPath,
 		))
-		lrz.Key = rfc1123ToSnake(fmt.Sprintf("$%s", zoneName))
+		lrz.Key = "$" + variableSafeName(zoneName)
 		lrz.PolicyResult = rateLimitPol.Key
 		lrz.GroupDefault = rateLimitPol.Condition.Default
 		lrz.GroupSource = generateAuthJwtClaimSetVariable(rateLimitPol.Condition.JWT.Claim, ownerDetails)
@@ -1852,15 +1843,14 @@ func generateGroupedLimitReqZone(
 		))
 
 		lrz.GroupVariable = rfc1123ToSnake(fmt.Sprintf(
-			"$rl_%s_%s_%s_variable_%s_%s_%s",
-			ownerDetails.parentNamespace,
-			ownerDetails.parentName,
+			"$rl_%s_%s_variable_%s_%s_%s",
+			variableSafeName(ownerDetails.parentNamespace+"/"+ownerDetails.parentName),
 			ownerDetails.parentType,
 			strings.ReplaceAll(variable.Name, "$", ""),
 			context,
 			encPath,
 		))
-		lrz.Key = rfc1123ToSnake(fmt.Sprintf("$%s", zoneName))
+		lrz.Key = "$" + variableSafeName(zoneName)
 		lrz.PolicyResult = rateLimitPol.Key
 		lrz.GroupDefault = rateLimitPol.Condition.Default
 		lrz.GroupSource = variable.Name
@@ -1915,7 +1905,7 @@ func generateLRZPolicyGroupMap(lrz version2.LimitReqZone) *version2.Map {
 	})
 	return &version2.Map{
 		Source:     lrz.GroupVariable,
-		Variable:   fmt.Sprintf("$%s", rfc1123ToSnake(lrz.ZoneName)),
+		Variable:   "$" + variableSafeName(lrz.ZoneName),
 		Parameters: params,
 	}
 }
@@ -1937,9 +1927,8 @@ func generateAuthJwtClaimSet(jwtCondition conf_v1.JWTCondition, owner policyOwne
 
 func generateAuthJwtClaimSetVariable(claim string, ownerDetails policyOwnerDetails) string {
 	return "$" + jwtVariableSafe(fmt.Sprintf(
-		"jwt_%v_%v_%v_%v",
-		ownerDetails.parentNamespace,
-		ownerDetails.parentName,
+		"jwt_%v_%v_%v",
+		variableSafeName(ownerDetails.parentNamespace+"/"+ownerDetails.parentName),
 		ownerDetails.parentType,
 		claim,
 	))
@@ -2031,4 +2020,16 @@ func generateCacheConfig(cache *conf_v1.Cache, ownerDetails policyOwnerDetails) 
 
 func rfc1123ToSnake(rfc1123String string) string {
 	return strings.ReplaceAll(rfc1123String, "-", "_")
+}
+
+// variableSafeName converts a "namespace/name" key or a name for use in an NGINX variable name, where
+// '.' would end the variable. Dotted names get a hash suffix so that "cafe.v1" stays distinct from
+// "cafe-v1" and, because the suffix ends in '_', from "cafe-v1-<hash>".
+func variableSafeName(name string) string {
+	safe := strings.ReplaceAll(rfc1123ToSnake(name), "/", "_")
+	if !strings.Contains(safe, ".") {
+		return safe
+	}
+	sum := sha256.Sum256([]byte(name))
+	return strings.ReplaceAll(safe, ".", "_") + "_" + hex.EncodeToString(sum[:4]) + "_"
 }

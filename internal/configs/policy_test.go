@@ -3,6 +3,8 @@ package configs
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"sort"
 	"testing"
 
@@ -5889,6 +5891,102 @@ func TestRFC1123ToSnake(t *testing.T) {
 				t.Error(cmp.Diff(rfc1123ToSnake(tt.input), tt.expected))
 			}
 		})
+	}
+}
+
+func TestVariableSafeName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{input: "cafe", expected: "cafe"},
+		{input: "cafe-v1", expected: "cafe_v1"},
+		{input: "cafe.v1", expected: "cafe_v1_6e69b3bb_"},
+		{input: "default/cafe-v1", expected: "default_cafe_v1"},
+		{input: "default/cafe.v1", expected: "default_cafe_v1_89983ead_"},
+		{input: "default/cafe-v1-89983ead", expected: "default_cafe_v1_89983ead"},
+	}
+	for _, tt := range tests {
+		if got := variableSafeName(tt.input); got != tt.expected {
+			t.Errorf("variableSafeName(%q) = %q, want %q", tt.input, got, tt.expected)
+		}
+	}
+}
+
+func TestVariableNamesForDottedResourceNames(t *testing.T) {
+	t.Parallel()
+	validVariable := regexp.MustCompile(`^\$?[A-Za-z0-9_]+$`)
+
+	vsOwner := func(name string) policyOwnerDetails {
+		return policyOwnerDetails{ownerNamespace: "default", ownerName: name, parentNamespace: "default", parentName: name, parentType: "vs"}
+	}
+	vsrOwner := func(name string) policyOwnerDetails {
+		return policyOwnerDetails{ownerNamespace: "default", ownerName: name, parentNamespace: "default", parentName: "cafe", parentType: "vs"}
+	}
+	rateLimit := func(polName, parentName string) version2.LimitReqZone {
+		pol := &conf_v1.Policy{
+			ObjectMeta: meta_v1.ObjectMeta{Name: polName, Namespace: "default"},
+			Spec: conf_v1.PolicySpec{RateLimit: &conf_v1.RateLimit{
+				Key:       "$jwt_claim_sub",
+				Condition: &conf_v1.RateLimitCondition{JWT: &conf_v1.JWTCondition{Claim: "sub", Match: "gold"}},
+			}},
+		}
+		zoneName := rfc1123ToSnake(fmt.Sprintf("pol_rl_default_%s_default_%s_vs", polName, parentName))
+		lrz, _ := generateGroupedLimitReqZone(zoneName, pol, 1, vsOwner(parentName), false, "spec", "/")
+		if m := generateLRZPolicyGroupMap(lrz); m.Variable != lrz.Key {
+			t.Errorf("policy group map variable %q differs from zone key %q", m.Variable, lrz.Key)
+		}
+		return lrz
+	}
+	apiKeyMapName := func(polName, parentName string) string {
+		p := newPoliciesConfig(nil)
+		apiKey := &conf_v1.APIKey{SuppliedIn: &conf_v1.SuppliedIn{Header: []string{"X-API-Key"}}, ClientSecret: "api-key-secret"}
+		secretRefs := map[secrets.SecretRefKey]*secrets.SecretReference{
+			secrets.RefKey("default/api-key-secret", secrets.RoleAPIKey): {Secret: &api_v1.Secret{}},
+		}
+		if res := p.addAPIKeyConfig(apiKey, "default/"+polName, "default", vsOwner(parentName), secretRefs); res.isError {
+			t.Fatalf("addAPIKeyConfig() failed: %v", res.warnings)
+		}
+		return p.APIKey.Key.MapName
+	}
+
+	builders := []struct {
+		msg   string
+		build func(name string) string
+	}{
+		{"CORS of a VirtualServer", func(n string) string { return generateCORSVariableName("default/cors", vsOwner(n)) }},
+		{"CORS of a VirtualServerRoute", func(n string) string { return generateCORSVariableName("default/cors", vsrOwner(n)) }},
+		{"CORS of a Policy", func(n string) string { return generateCORSVariableName("default/"+n, vsOwner("cafe")) }},
+		{"API key of a VirtualServer", func(n string) string { return apiKeyMapName("api-key", n) }},
+		{"API key of a Policy", func(n string) string { return apiKeyMapName(n, "cafe") }},
+		{"rate limit group of a VirtualServer", func(n string) string { return rateLimit("rl", n).GroupVariable }},
+		{"rate limit key of a VirtualServer", func(n string) string { return rateLimit("rl", n).Key }},
+		{"rate limit key of a Policy", func(n string) string { return rateLimit(n, "cafe").Key }},
+		{"VirtualServer matches", func(n string) string {
+			vs := &conf_v1.VirtualServer{ObjectMeta: meta_v1.ObjectMeta{Name: n, Namespace: "default"}}
+			return NewVSVariableNamer(vs).GetNameForVariableForMatchesRouteMainMap(0)
+		}},
+		{"JWT claim set", func(n string) string { return generateAuthJwtClaimSetVariable("sub", vsOwner(n)) }},
+		{"JWT authorization of a VirtualServer", func(n string) string { return generateJWTAuthzVariable(vsOwner(n), "default", "jwt") }},
+		{"JWT authorization of a Policy", func(n string) string { return generateJWTAuthzVariable(vsOwner("cafe"), "default", n) }},
+		{"JWT authorization reset", func(n string) string { return generateJWTAuthzNoneVariable("default", n) }},
+	}
+
+	// "cafe-v1-89983ead" ends in the hash that "default/cafe.v1" gets.
+	names := []string{"cafe.v1", "cafe-v1", "cafe-v1-89983ead"}
+	for _, b := range builders {
+		seen := make(map[string]string)
+		for _, name := range names {
+			v := b.build(name)
+			if !validVariable.MatchString(v) {
+				t.Errorf("%s: %q gives invalid variable %q", b.msg, name, v)
+			}
+			if other, ok := seen[v]; ok {
+				t.Errorf("%s: %q and %q share variable %q", b.msg, other, name, v)
+			}
+			seen[v] = name
+		}
 	}
 }
 
