@@ -18,6 +18,11 @@ on:
       authenticated:
         required: true
         type: boolean
+      f5-repos:
+        description: "F5 Alpine, Debian, UBI, EPEL and Fedora mirrors: virtual uses the F5_VIRTUAL_*_REPO variables, anything else the F5_REMOTE_*_REPO ones; empty uses the F5_REPOS variable"
+        required: false
+        type: string
+        default: ""
       force:
         description: Always build artifacts
         type: boolean
@@ -80,8 +85,20 @@ permissions:
   contents: read
 
 jobs:
+  setup-blob-prefix:
+    name: Set blob prefix
+    if: (github.repository == 'nginx/kubernetes-ingress' || github.repository == 'nginx/kubernetes-ingress-internal')
+    runs-on: ${{ inputs.runner }}
+    outputs:
+      prefix: ${{ steps.set-prefix.outputs.prefix }}
+    steps:
+      - name: Set blob prefix
+        id: set-prefix
+        run: echo "prefix=nic/$(date +%Y-%m-%d)-${{ github.run_id }}" >> $GITHUB_OUTPUT
+
   binaries:
     name: Build Binaries
+    if: (github.repository == 'nginx/kubernetes-ingress' || github.repository == 'nginx/kubernetes-ingress-internal')
     runs-on: ${{ inputs.runner }}
     concurrency:
       group: binary-cache-${{ github.ref }}-${{ inputs.go-md5 }}
@@ -96,6 +113,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.branch }}
+
+      # The binary is cached under inputs.go-md5, so the checkout must be the tree that was hashed (#11327).
+      - name: Verify checkout matches the cache key
+        run: |
+          actual="$(./.github/scripts/variables.sh go_code_md5 | cut -d= -f2)"
+          if [ "${actual}" != "${{ inputs.go-md5 }}" ]; then
+            echo "::error::Checked-out Go code hashes to ${actual}, but the cache key is nginx-ingress-${{ inputs.go-md5 }}. Refusing to build or save a mismatched binary."
+            exit 1
+          fi
+        if: ${{ inputs.force }}
 
       - name: Fetch Cached Binary Artifacts
         id: binary-cache
@@ -124,7 +151,7 @@ jobs:
       - name: Build binaries
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: v2.18.3 # renovate: datasource=github-releases depName=goreleaser/goreleaser,
+          version: v2.20.2 # renovate: datasource=github-releases depName=goreleaser/goreleaser,
           args: build --snapshot --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -225,13 +252,14 @@ jobs:
   #       with:
   #         assertion-doc: ${{ steps.assertiondoc.outputs.assertion-document-path }}
 
-  #     - name: Cleanup netrc
+  #     - name: Cleanup netrc
   #       run: rm -f $HOME/.netrc
   #       if: ${{ always() }}
 
   build-docker:
     name: Build Docker OSS
-    needs: [binaries]
+    if: (github.repository == 'nginx/kubernetes-ingress' || github.repository == 'nginx/kubernetes-ingress-internal') && (fromJSON(inputs.image-matrix-oss).include[0] != null)
+    needs: [binaries, setup-blob-prefix]
     concurrency:
       group: buildkit-cache-${{ github.ref }}-${{ matrix.build_os }}
       cancel-in-progress: false
@@ -247,6 +275,7 @@ jobs:
       go-md5: ${{ inputs.go-md5 }}
       base-image-md5: ${{ inputs.docker-md5 }}
       authenticated: ${{ inputs.authenticated }}
+      f5-repos: ${{ inputs.f5-repos }}
       full-build: ${{ inputs.force }}
       tag: ${{ inputs.tag }}
       branch: ${{ inputs.branch }}
@@ -255,17 +284,18 @@ jobs:
       write-to-cache: ${{ inputs.write-to-cache }}
       read-from-cache: ${{ inputs.read-from-cache }}
       pkg-src-oss: ${{ inputs.pkg-src-oss }}
+      blob-upload-prefix: ${{ needs.setup-blob-prefix.outputs.prefix }}
     permissions:
       contents: read
       actions: read
       id-token: write
       packages: write
-      pull-requests: write # for scout report
     secrets: inherit
 
   build-docker-plus:
     name: Build Docker Plus
-    needs: [binaries]
+    if: (github.repository == 'nginx/kubernetes-ingress' || github.repository == 'nginx/kubernetes-ingress-internal') && (fromJSON(inputs.image-matrix-plus).include[0] != null)
+    needs: [binaries, setup-blob-prefix]
     concurrency:
       group: buildkit-cache-${{ github.ref }}-${{ matrix.build_os }}
       cancel-in-progress: false
@@ -284,6 +314,7 @@ jobs:
       branch: ${{ inputs.branch }}
       tag: ${{ inputs.tag }}
       authenticated: ${{ inputs.authenticated }}
+      f5-repos: ${{ inputs.f5-repos }}
       full-build: ${{ inputs.force }}
       ic-version: ${{ inputs.ic-version }}
       runner: ${{ inputs.runner }}
@@ -292,15 +323,16 @@ jobs:
       pkg-src-plus: ${{ inputs.pkg-src-plus }}
       pkg-src-waf: ${{ inputs.pkg-src-waf }}
       pkg-src-dos: ${{ inputs.pkg-src-dos }}
+      blob-upload-prefix: ${{ needs.setup-blob-prefix.outputs.prefix }}
     permissions:
       contents: read
       id-token: write
-      pull-requests: write # for scout report
     secrets: inherit
 
   build-docker-nap:
     name: Build Docker NAP
-    needs: [binaries]
+    if: (github.repository == 'nginx/kubernetes-ingress' || github.repository == 'nginx/kubernetes-ingress-internal') && (fromJSON(inputs.image-matrix-nap).include[0] != null)
+    needs: [binaries, setup-blob-prefix]
     concurrency:
       group: buildkit-cache-${{ github.ref }}-${{ matrix.build_os }}-${{ matrix.nap_modules == 'waf,dos' && 'waf-dos' || matrix.nap_modules }}
       cancel-in-progress: false
@@ -320,6 +352,7 @@ jobs:
       tag: ${{ inputs.tag }}
       nap-modules: ${{ matrix.nap_modules }}
       authenticated: ${{ inputs.authenticated }}
+      f5-repos: ${{ inputs.f5-repos }}
       full-build: ${{ inputs.force }}
       ic-version: ${{ inputs.ic-version }}
       runner: ${{ inputs.runner }}
@@ -328,8 +361,8 @@ jobs:
       pkg-src-plus: ${{ inputs.pkg-src-plus }}
       pkg-src-waf: ${{ inputs.pkg-src-waf }}
       pkg-src-dos: ${{ inputs.pkg-src-dos }}
+      blob-upload-prefix: ${{ needs.setup-blob-prefix.outputs.prefix }}
     permissions:
       contents: read
       id-token: write # gcr login
-      pull-requests: write # for scout report
     secrets: inherit

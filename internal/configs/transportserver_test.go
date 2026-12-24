@@ -3,6 +3,7 @@ package configs
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -1534,19 +1535,97 @@ func TestGenerateUnixSocket(t *testing.T) {
 		},
 	}
 
-	expected := "unix:/var/lib/nginx/passthrough-default_tcp-server.sock"
-
-	result := generateUnixSocket(transportServerEx)
-	if result != expected {
-		t.Errorf("generateUnixSocket() returned %q but expected %q", result, expected)
+	tests := []struct {
+		listener string
+		hashed   bool
+		expected string
+	}{
+		{"tls-passthrough", false, "unix:/var/lib/nginx/passthrough-default_tcp-server.sock"},
+		// sha256("default/tcp-server")
+		{"tls-passthrough", true, "unix:/var/lib/nginx/passthrough-eed3d64396d366cadb7357a724877ae2986b006fab80fbd0fd4267459e0f93e0.sock"},
+		{"some-listener", false, ""},
+		{"some-listener", true, ""},
 	}
 
-	transportServerEx.TransportServer.Spec.Listener.Name = "some-listener"
-	expected = ""
+	for _, tc := range tests {
+		transportServerEx.TransportServer.Spec.Listener.Name = tc.listener
+		result := generateUnixSocket(transportServerEx, tc.hashed)
+		if result != tc.expected {
+			t.Errorf("generateUnixSocket(listener=%q, hashed=%v) returned %q but expected %q", tc.listener, tc.hashed, result, tc.expected)
+		}
+	}
+}
 
-	result = generateUnixSocket(transportServerEx)
-	if result != expected {
-		t.Errorf("generateUnixSocket() returned %q but expected %q", result, expected)
+func TestGenerateTransportServerConfigUnixSocket(t *testing.T) {
+	t.Parallel()
+
+	// Legacy socket is "/var/lib/nginx/passthrough-" + ns + "_" + name + ".sock" (33 fixed characters),
+	// so namespace + name may be at most 74 characters to fit the 107 character limit.
+	maxNamespace := "ns-" + strings.Repeat("a", 60) // 63, the Kubernetes namespace maximum
+	maxName := strings.Repeat("b", 253)             // 253, the Kubernetes DNS subdomain name maximum
+
+	tests := []struct {
+		name       string
+		namespace  string
+		tsName     string
+		hashed     bool
+		wantSocket string
+	}{
+		{
+			name:       "legacy: short namespace and name fit",
+			namespace:  "default",
+			tsName:     "tcp-server",
+			wantSocket: "unix:/var/lib/nginx/passthrough-default_tcp-server.sock",
+		},
+		{
+			name:       "legacy: namespace and name of 74 characters fit exactly",
+			namespace:  maxNamespace,
+			tsName:     strings.Repeat("b", 11),
+			wantSocket: "unix:/var/lib/nginx/passthrough-" + maxNamespace + "_" + strings.Repeat("b", 11) + ".sock",
+		},
+		{
+			// Too long: rejected by TransportServerValidator before config generation.
+			name:       "legacy: namespace and name of 75 characters exceed the limit",
+			namespace:  maxNamespace,
+			tsName:     strings.Repeat("b", 12),
+			wantSocket: "unix:/var/lib/nginx/passthrough-" + maxNamespace + "_" + strings.Repeat("b", 12) + ".sock",
+		},
+		{
+			name:       "hashed: short namespace and name are hashed",
+			namespace:  "default",
+			tsName:     "tcp-server",
+			hashed:     true,
+			wantSocket: "unix:/var/lib/nginx/passthrough-eed3d64396d366cadb7357a724877ae2986b006fab80fbd0fd4267459e0f93e0.sock", // sha256("default/tcp-server")
+		},
+		{
+			name:       "hashed: maximum length namespace and name are hashed and fit",
+			namespace:  maxNamespace,
+			tsName:     maxName,
+			hashed:     true,
+			wantSocket: "unix:/var/lib/nginx/passthrough-1dfd17f854b0e10b3bfca65a3edf4fc4e0101907e8e5f8b8ed8a4fd30b416259.sock", // sha256(maxNamespace + "/" + maxName)
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ts := &conf_v1.TransportServer{
+				ObjectMeta: meta_v1.ObjectMeta{Name: tc.tsName, Namespace: tc.namespace},
+				Spec: conf_v1.TransportServerSpec{
+					Listener:  conf_v1.TransportServerListener{Name: conf_v1.TLSPassthroughListenerName, Protocol: conf_v1.TLSPassthroughListenerProtocol},
+					Host:      "example.com",
+					Upstreams: []conf_v1.TransportServerUpstream{{Name: "app", Service: "app-svc", Port: 443}},
+					Action:    &conf_v1.TransportServerAction{Pass: "app"},
+				},
+			}
+			cfg, _ := generateTransportServerConfig(transportServerConfigParams{
+				transportServerEx: &TransportServerEx{TransportServer: ts},
+				hashedUnixSocket:  tc.hashed,
+			})
+			if cfg.Server.UnixSocket != tc.wantSocket {
+				t.Errorf("UnixSocket = %q, want %q", cfg.Server.UnixSocket, tc.wantSocket)
+			}
+		})
 	}
 }
 

@@ -202,11 +202,17 @@ def annotations_grpc_setup(
     )
     ic_pod_name = get_first_pod_name(kube_apis.v1, ingress_controller_prerequisites.namespace, IC_SELECTOR)
     event_text = f"Configuration for {test_namespace}/{ingress_name} was added or updated"
-    error_text = f"{event_text} ; but was not applied: Error reloading NGINX"
+    error_text = f"{event_text} but was not applied: Error reloading NGINX"
 
     def fin():
         if request.config.getoption("--skip-fixture-teardown") == "no":
             print("Clean up gRPC Annotations Example:")
+            replace_configmap_from_yaml(
+                kube_apis.v1,
+                ingress_controller_prerequisites.config_map["metadata"]["name"],
+                ingress_controller_prerequisites.namespace,
+                f"{DEPLOYMENTS}/common/nginx-config.yaml",
+            )
             delete_items_from_yaml(kube_apis, f"{TEST_DATA}/annotations/grpc/annotations-ingress.yaml", test_namespace)
 
     request.addfinalizer(fin)
@@ -238,14 +244,14 @@ def grpc_h2c_setup(
     def fin():
         if request.config.getoption("--skip-fixture-teardown") == "no":
             print("Clean up gRPC Ingress without TLS:")
-            delete_items_from_yaml(kube_apis, src, test_namespace)
-            delete_common_app(kube_apis, "grpc", test_namespace)
             replace_configmap_from_yaml(
                 kube_apis.v1,
                 ingress_controller_prerequisites.config_map["metadata"]["name"],
                 ingress_controller_prerequisites.namespace,
                 f"{DEPLOYMENTS}/common/nginx-config.yaml",
             )
+            delete_items_from_yaml(kube_apis, src, test_namespace)
+            delete_common_app(kube_apis, "grpc", test_namespace)
 
     request.addfinalizer(fin)
     replace_configmap_from_yaml(
