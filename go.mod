@@ -10,7 +10,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/jinzhu/copier v0.4.0
 	github.com/nginx/nginx-plus-go-client/v3 v3.0.2
-	github.com/nginx/nginx-prometheus-exporter v1.5.4
+	github.com/nginx/nginx-prometheus-exporter v1.5.5
 	github.com/nginx/telemetry-exporter v0.1.6
 	github.com/nginxinc/nginx-service-mesh v1.7.0
 	github.com/prometheus/client_golang v1.25.0
