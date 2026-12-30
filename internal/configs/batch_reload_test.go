@@ -702,8 +702,8 @@ func (m *failOnNameManager) CreateConfig(name string, content []byte) (bool, err
 }
 
 // TestBatchPartialEndpointFailureStillReloads pins the UpdateEndpoints* loops: when a
-// later resource fails after an earlier one in the same call was written, the loop must
-// call deferReload(), otherwise ReloadForBatchUpdates(false) is a silent no-op.
+// later resource fails after an earlier config changed, the loop must still request
+// a reload so ReloadForBatchUpdates(false) applies the change.
 func TestBatchPartialEndpointFailureStillReloads(t *testing.T) {
 	t.Parallel()
 

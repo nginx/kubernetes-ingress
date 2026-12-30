@@ -49,6 +49,7 @@
 .github/workflows/plus-release.yml
 .github/workflows/plus-release-lts.yml
 .github/workflows/publish-helm.yml
+.github/workflows/push-f5-registry.yml
 .github/workflows/regression.yml
 .github/workflows/release-pr.yml
 .github/workflows/release-prep.yml

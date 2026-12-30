@@ -8,6 +8,15 @@ on:
         required: false
         default: true
         type: boolean
+      f5_repos:
+        description: 'F5 package mirrors (Alpine, Debian, UBI, EPEL, Fedora) from the F5_REMOTE_*_REPO or F5_VIRTUAL_*_REPO variables; variable uses the F5_REPOS variable; pushed base images use the same tags either way'
+        required: false
+        default: variable
+        type: choice
+        options:
+          - variable
+          - remote
+          - virtual
   schedule:
     - cron: "30 4 * * 1-5" # run Mon-Fri at 04:30 UTC
 
@@ -91,10 +100,10 @@ jobs:
       - name: Setup Artifactory secrets
         uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730
         with:
-          client-id: "${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}"
-          tenant-id: "${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}"
-          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token"
+          client-id: ${{ secrets.AZURE_VAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.NIC_KEYVAULT_NAME }}
+          secret-names: "artifactory-service-user-nic, artifactory-service-user-nic-token"
           env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN"
         if: ${{ vars.F5_REPO_HOST != '' }}
 
@@ -164,12 +173,12 @@ jobs:
             BUILD_OS=${{ matrix.build_os }}
             IC_VERSION=${{ needs.checks.outputs.ic_version }}
             F5_REPO_HOST=${{ vars.F5_REPO_HOST }}
-            F5_ALPINE_REPO=${{ vars.F5_ALPINE_REPO }}
-            F5_DEBIAN_REPO=${{ vars.F5_DEBIAN_REPO }}
-            F5_DEBIAN_SECURITY_REPO=${{ vars.F5_DEBIAN_SECURITY_REPO }}
-            F5_UBI_REPO=${{ vars.F5_UBI_REPO }}
-            F5_EPEL_REPO=${{ vars.F5_EPEL_REPO }}
-            F5_FEDORA_REPO=${{ vars.F5_FEDORA_REPO }}
+            F5_ALPINE_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_ALPINE_REPO || vars.F5_REMOTE_ALPINE_REPO }}
+            F5_DEBIAN_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_REPO || vars.F5_REMOTE_DEBIAN_REPO }}
+            F5_DEBIAN_SECURITY_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_SECURITY_REPO || vars.F5_REMOTE_DEBIAN_SECURITY_REPO }}
+            F5_UBI_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_UBI_REPO || vars.F5_REMOTE_UBI_REPO }}
+            F5_EPEL_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_EPEL_REPO || vars.F5_REMOTE_EPEL_REPO }}
+            F5_FEDORA_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_FEDORA_REPO || vars.F5_REMOTE_FEDORA_REPO }}
             OSS_PACKAGE_REPO=${{ vars.OSS_REPO }}
           secret-envs: |
             ${{ vars.F5_REPO_HOST != '' && 'f5-repo-user=ARTIFACTORY_USER' || '' }}
@@ -239,10 +248,10 @@ jobs:
       - name: Setup Artifactory secrets
         uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730
         with:
-          client-id: "${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}"
-          tenant-id: "${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}"
-          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token"
+          client-id: ${{ secrets.AZURE_VAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.NIC_KEYVAULT_NAME }}
+          secret-names: "artifactory-service-user-nic, artifactory-service-user-nic-token"
           env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN"
         if: ${{ vars.F5_REPO_HOST != '' }}
 
@@ -296,12 +305,12 @@ jobs:
             BUILD_OS=${{ matrix.build_os }}
             IC_VERSION=${{ needs.checks.outputs.ic_version }}
             F5_REPO_HOST=${{ vars.F5_REPO_HOST }}
-            F5_ALPINE_REPO=${{ vars.F5_ALPINE_REPO }}
-            F5_DEBIAN_REPO=${{ vars.F5_DEBIAN_REPO }}
-            F5_DEBIAN_SECURITY_REPO=${{ vars.F5_DEBIAN_SECURITY_REPO }}
-            F5_UBI_REPO=${{ vars.F5_UBI_REPO }}
-            F5_EPEL_REPO=${{ vars.F5_EPEL_REPO }}
-            F5_FEDORA_REPO=${{ vars.F5_FEDORA_REPO }}
+            F5_ALPINE_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_ALPINE_REPO || vars.F5_REMOTE_ALPINE_REPO }}
+            F5_DEBIAN_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_REPO || vars.F5_REMOTE_DEBIAN_REPO }}
+            F5_DEBIAN_SECURITY_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_SECURITY_REPO || vars.F5_REMOTE_DEBIAN_SECURITY_REPO }}
+            F5_UBI_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_UBI_REPO || vars.F5_REMOTE_UBI_REPO }}
+            F5_EPEL_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_EPEL_REPO || vars.F5_REMOTE_EPEL_REPO }}
+            F5_FEDORA_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_FEDORA_REPO || vars.F5_REMOTE_FEDORA_REPO }}
             PLUS_PACKAGE_REPO=${{ vars.PLUS_REPO }}
           secret-envs: |
             ${{ vars.F5_REPO_HOST != '' && 'f5-repo-user=ARTIFACTORY_USER' || '' }}
@@ -371,10 +380,10 @@ jobs:
       - name: Setup Artifactory secrets
         uses: nginx/ci-self-hosted/.github/actions/get-from-vault@5c3e1f8b51f66a851fdba80f70e19cf966199730
         with:
-          client-id: "${{ secrets.AZURE_COMMON_VAULT_CLIENT_ID }}"
-          tenant-id: "${{ secrets.AZURE_COMMON_VAULT_TENANT_ID }}"
-          vault-name: ${{ secrets.COMMON_KEYVAULT_NAME }}
-          secret-names: "artifactory-service-user-nginx, artifactory-service-user-nginx-token"
+          client-id: ${{ secrets.AZURE_VAULT_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_VAULT_TENANT_ID }}
+          vault-name: ${{ secrets.NIC_KEYVAULT_NAME }}
+          secret-names: "artifactory-service-user-nic, artifactory-service-user-nic-token"
           env-names: "ARTIFACTORY_USER, ARTIFACTORY_TOKEN"
         if: ${{ vars.F5_REPO_HOST != '' }}
 
@@ -429,12 +438,12 @@ jobs:
             BUILD_OS=${{ matrix.build_os }}
             IC_VERSION=${{ needs.checks.outputs.ic_version }}
             F5_REPO_HOST=${{ vars.F5_REPO_HOST }}
-            F5_ALPINE_REPO=${{ vars.F5_ALPINE_REPO }}
-            F5_DEBIAN_REPO=${{ vars.F5_DEBIAN_REPO }}
-            F5_DEBIAN_SECURITY_REPO=${{ vars.F5_DEBIAN_SECURITY_REPO }}
-            F5_UBI_REPO=${{ vars.F5_UBI_REPO }}
-            F5_EPEL_REPO=${{ vars.F5_EPEL_REPO }}
-            F5_FEDORA_REPO=${{ vars.F5_FEDORA_REPO }}
+            F5_ALPINE_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_ALPINE_REPO || vars.F5_REMOTE_ALPINE_REPO }}
+            F5_DEBIAN_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_REPO || vars.F5_REMOTE_DEBIAN_REPO }}
+            F5_DEBIAN_SECURITY_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_DEBIAN_SECURITY_REPO || vars.F5_REMOTE_DEBIAN_SECURITY_REPO }}
+            F5_UBI_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_UBI_REPO || vars.F5_REMOTE_UBI_REPO }}
+            F5_EPEL_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_EPEL_REPO || vars.F5_REMOTE_EPEL_REPO }}
+            F5_FEDORA_REPO=${{ (inputs.f5_repos != 'variable' && inputs.f5_repos || vars.F5_REPOS) == 'virtual' && vars.F5_VIRTUAL_FEDORA_REPO || vars.F5_REMOTE_FEDORA_REPO }}
             PLUS_PACKAGE_REPO=${{ vars.PLUS_REPO }}
             WAF_PACKAGE_REPO=${{ vars.WAF_REPO }}
             DOS_PACKAGE_REPO=${{ vars.DOS_REPO }}

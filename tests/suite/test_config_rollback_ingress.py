@@ -1,9 +1,11 @@
 """Tests for config rollback with Ingress resources."""
 
 import copy
+from ipaddress import ip_address
 
 import pytest
 import yaml
+from kubernetes.client import DiscoveryV1Api
 from settings import TEST_DATA
 from suite.utils.custom_assertions import (
     assert_ingress_conf_not_exists,
@@ -16,19 +18,26 @@ from suite.utils.resources_utils import (
     create_ingress,
     create_ingress_from_yaml,
     create_items_from_yaml,
+    create_service,
     delete_common_app,
     delete_ingress,
     delete_items_from_yaml,
+    delete_namespace,
     ensure_connection_to_public_endpoint,
     generate_e2e_run_id,
     get_e2e_run_selector,
     get_events_for_object,
     get_first_pod_name,
     get_ingress_nginx_template_conf,
+    get_pod_list,
+    get_reload_count,
     get_ts_nginx_template_conf,
     replace_configmap,
     replace_ingress,
+    retry_get_until_body_contains,
     wait_before_test,
+    wait_for_event,
+    wait_for_reload,
     wait_until_all_pods_are_ready,
 )
 from suite.utils.yaml_utils import get_first_ingress_host_from_yaml, get_name_from_yaml
@@ -451,3 +460,126 @@ class TestConfigRollbackIngress:
         delete_ingress(kube_apis.networking_v1, ingress2_name, test_namespace)
         delete_ingress(kube_apis.networking_v1, ingress3_name, test_namespace)
         wait_before_test()
+
+
+@pytest.mark.ingresses
+@pytest.mark.parametrize(
+    "ingress_controller",
+    [{"extra_args": ["-enable-config-safety", "-enable-snippets", "-enable-prometheus-metrics"]}],
+    indirect=True,
+)
+class TestConfigRollbackIngressEndpointSlice:
+    def test_endpoint_slice_update_with_rejected_ingress(
+        self,
+        request,
+        kube_apis,
+        cli_arguments,
+        ingress_controller,
+        ingress_controller_prerequisites,
+        ingress_controller_endpoint,
+        test_namespace,
+        e2e_run_id,
+    ):
+        if request.config.getoption("--skip-fixture-teardown") == "no":
+            request.addfinalizer(lambda: delete_namespace(kube_apis.v1, test_namespace))
+
+        create_example_app(kube_apis, "simple", test_namespace, e2e_run_id=e2e_run_id)
+        selector = get_e2e_run_selector(e2e_run_id)
+        backends = []
+        for app in ("backend1", "backend2"):
+            backend_selector = f"{selector},app={app}"
+            wait_until_all_pods_are_ready(kube_apis.v1, test_namespace, backend_selector)
+            backends.append(get_pod_list(kube_apis.v1, test_namespace, backend_selector)[0])
+        backend1, backend2 = backends
+
+        # A selectorless Service lets the test swap backends in one EndpointSlice event.
+        service_name = "rollback-backend"
+        create_service(
+            kube_apis.v1,
+            test_namespace,
+            {"metadata": {"name": service_name}, "spec": {"ports": [{"port": 80, "targetPort": 8080}]}},
+        )
+        discovery = DiscoveryV1Api(kube_apis.v1.api_client)
+        slice_name = discovery.create_namespaced_endpoint_slice(
+            test_namespace,
+            {
+                "metadata": {
+                    "name": service_name,
+                    "labels": {
+                        "kubernetes.io/service-name": service_name,
+                        "endpointslice.kubernetes.io/managed-by": "nginx-ingress-e2e",
+                    },
+                },
+                "addressType": f"IPv{ip_address(backend1.status.pod_ip).version}",
+                "ports": [{"port": 8080, "protocol": "TCP"}],
+                "endpoints": [{"addresses": [backend1.status.pod_ip], "conditions": {"ready": True}}],
+            },
+        ).metadata.name
+
+        # NIC reconciles Ingresses in hostname order: healthy A, rejected B, healthy C.
+        healthy_hosts = ("a-endpoint-rollback.example.com", "c-endpoint-rollback.example.com")
+        rejected_name = "b-endpoint-rollback"
+        endpoint = ingress_controller_endpoint
+        url = f"http://{endpoint.public_ip}:{endpoint.port}/backend1"
+        metrics_url = f"http://{endpoint.public_ip}:{endpoint.metrics_port}/metrics"
+
+        def create_test_ingress(host, manifest):
+            with open(manifest) as f:
+                ingress = yaml.safe_load(f)
+            ingress["metadata"]["name"] = host.split(".")[0]
+            rule = ingress["spec"]["rules"][0]
+            rule["host"] = host
+            rule["http"]["paths"][0]["backend"]["service"]["name"] = service_name
+            create_ingress(kube_apis.networking_v1, test_namespace, ingress)
+
+        def assert_routes_to(backend):
+            backend_identity = f"Server name: {backend.metadata.name}"
+            for host in healthy_hosts:
+                response = retry_get_until_body_contains(url, host, backend_identity)
+                assert (
+                    response.status_code == 200 and backend_identity in response.text
+                ), f"{host} did not reach {backend.metadata.name}"
+
+        for host in healthy_hosts:
+            create_test_ingress(host, ingress_2_src)
+        assert_routes_to(backend1)
+
+        # A newly rejected Ingress has no last-known-good file to restore and reload.
+        create_test_ingress(f"{rejected_name}.example.com", ingress_invalid_snippet_src)
+        assert wait_for_event(
+            kube_apis.v1, f"configuration validation failed for {test_namespace}-{rejected_name}", test_namespace
+        ), "NGINX did not reject the invalid Ingress"
+
+        ic_namespace = ingress_controller_prerequisites.namespace
+        ic_pod = get_first_pod_name(kube_apis.v1, ic_namespace, IC_SELECTOR)
+        rejection = f"error adding or updating ingress {test_namespace}/{rejected_name}:"
+
+        def rejected_endpoint_updates():
+            logs = kube_apis.v1.read_namespaced_pod_log(ic_pod, ic_namespace, container=cli_arguments["ic-type"])
+            return sum("Error updating EndpointSlices" in line and rejection in line for line in logs.splitlines())
+
+        rejections_before = rejected_endpoint_updates()
+        reloads_before = get_reload_count(metrics_url)
+        discovery.patch_namespaced_endpoint_slice(
+            slice_name,
+            test_namespace,
+            [{"op": "replace", "path": "/endpoints/0/addresses/0", "value": backend2.status.pod_ip}],
+            _content_type="application/json-patch+json",
+        )
+
+        assert_routes_to(backend2)
+
+        # The controller logs the rejection after UpdateEndpoints returns, including
+        # any synchronous reload. Wait for this event before asserting zero on Plus.
+        for _ in range(30):
+            if rejected_endpoint_updates() > rejections_before:
+                break
+            wait_before_test(1)
+        else:
+            pytest.fail("The EndpointSlice update did not report the rejected Ingress")
+
+        expected_reloads = 1 if cli_arguments["ic-type"] == "nginx-ingress" else 0
+        if expected_reloads:
+            wait_for_reload(metrics_url, reloads_before)
+        reload_delta = get_reload_count(metrics_url) - reloads_before
+        assert reload_delta == expected_reloads, f"Expected {expected_reloads} reloads, got {reload_delta}"

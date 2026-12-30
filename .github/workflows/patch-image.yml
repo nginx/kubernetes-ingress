@@ -91,6 +91,10 @@ jobs:
           context: "."
           target: patched
           tags: "${{ inputs.target_image }}:${{ inputs.target_tag }}"
+          labels: |
+            org.opencontainers.image.source=https://github.com/nginx/kubernetes-ingress
+            org.opencontainers.image.title=kubernetes-ingress
+            org.opencontainers.image.url=https://github.com/nginx/kubernetes-ingress
           platforms: ${{ inputs.platforms }}
           pull: true
           push: ${{ ! inputs.dry_run }}

@@ -1356,11 +1356,11 @@ func (lbc *LoadBalancerController) sync(task task) {
 	case endpointslice:
 		// Batch-end reload is driven by Configurator.reloadDeferred for all task
 		// kinds (not inferred up front from task.Kind): Reload() sets
-		// reloadDeferred when it no-ops during a batch, and Configurator's
-		// write/delete helpers call deferReload() on post-write errors.
-		// ReloadForBatchUpdates(false) honors reloadDeferred at batch end so
-		// no-op tasks (e.g. unreferenced Secret updates/deletes, #11645, or
-		// Plus API endpoint updates, #7778) do not force unnecessary reloads.
+		// reloadDeferred when it no-ops during a batch, and per-resource helpers
+		// call deferReload() on post-write errors. ReloadForBatchUpdates(false)
+		// honors reloadDeferred at batch end so no-op tasks (e.g. unreferenced
+		// Secret updates/deletes, #11645, or Plus API endpoint updates, #7778)
+		// do not force unnecessary reloads.
 		lbc.syncEndpointSlices(task)
 	case secret:
 		lbc.syncSecret(task)
@@ -2547,7 +2547,8 @@ func vsrWeightOnlyEligible(prevVsr, curVsr *conf_v1.VirtualServerRoute) bool {
 // against its own render.
 //
 // It returns false, without side effects, unless every change is a plain
-// AddOrUpdate of a VirtualServer that actually references vsrNew. An
+// AddOrUpdate of a VirtualServer that actually references vsrNew and there is
+// at least one weight update to apply. An
 // UpdateStatus or Delete is never treated as one; it takes the fallback path.
 // rebuildHosts reports a change for every host whose configuration moved, so
 // an unrelated VirtualServer can appear in this set; it needs a real render,
@@ -2575,8 +2576,16 @@ func (lbc *LoadBalancerController) applyWeightOnlyVSRChanges(vsrOld, vsrNew *con
 		startingIndex := getStartingSplitClientsIndex(vsrNew, vsEx)
 		namer := configs.NewVSVariableNamer(vsEx.VirtualServer)
 		allWeightUpdates = append(allWeightUpdates, computeVSRWeightUpdates(vsrOld, vsrNew, startingIndex, namer)...)
+	}
 
-		lbc.updateVirtualServerStatusAndEvents(impl, configs.Warnings{}, nil)
+	// A fast-lane call that would apply nothing must not end the sync: the
+	// caller then falls back to processChanges.
+	if len(allWeightUpdates) == 0 {
+		return false
+	}
+
+	for _, c := range changes {
+		lbc.updateVirtualServerStatusAndEvents(c.Resource.(*VirtualServerConfiguration), configs.Warnings{}, nil)
 	}
 
 	for _, w := range allWeightUpdates {
@@ -2933,6 +2942,11 @@ func (lbc *LoadBalancerController) syncSecret(task task) {
 	}
 
 	if specialApplied && specialUpdate.reload == specialReloadAllConfigs {
+		if !lbc.isNginxReady {
+			nl.Debugf(l, "Skipping full config update for special Secret %v because the pod is not ready yet", key)
+			lbc.enqueuePoliciesUsingPLMStorage(key)
+			return
+		}
 		// updateAllConfigs regenerates every regular resource and performs one reload.
 		lbc.updateAllConfigs()
 		lbc.enqueuePoliciesUsingPLMStorage(key)

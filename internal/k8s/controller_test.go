@@ -6030,6 +6030,65 @@ func TestUpdateAllConfigsClearsMGMTSecretNames(t *testing.T) {
 	}
 }
 
+// mainConfigCountingManager counts CreateMainConfig calls, which only updateAllConfigs reaches.
+type mainConfigCountingManager struct {
+	*testNginxManager
+	mainConfigs int
+}
+
+func (m *mainConfigCountingManager) CreateMainConfig(content []byte) (bool, error) {
+	m.mainConfigs++
+	return m.FakeManager.CreateMainConfig(content)
+}
+
+// A full regeneration before ready would consume the config-safety startup batch,
+// leaving the real startup sync to validate every file with its own nginx -t.
+func TestSyncSecretTrustedCADefersFullUpdateUntilReady(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		isNginxReady    bool
+		wantMainConfigs int
+	}{
+		{name: "before ready skips full update", isNginxReady: false, wantMainConfigs: 0},
+		{name: "after ready runs full update", isNginxReady: true, wantMainConfigs: 1},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			trustedSecret := newSharedMGMTSecret(t, false)
+			key := trustedSecret.Namespace + "/" + trustedSecret.Name
+
+			manager := &mainConfigCountingManager{testNginxManager: newTestNginxManager()}
+			lbc := newBatchTestLBC(t, manager)
+			lbc.isNginxReady = test.isNginxReady
+			lbc.specialSecrets = specialSecrets{trustedCertSecret: key}
+
+			secretCache := cache.NewStore(cache.MetaNamespaceKeyFunc)
+			if err := secretCache.Add(trustedSecret); err != nil {
+				t.Fatalf("failed to add Secret to cache: %v", err)
+			}
+			lbc.namespacedInformers = registryFrom(map[string]*namespacedInformer{
+				trustedSecret.Namespace: {secretLister: secretCache, isSecretsEnabledNamespace: true},
+			})
+			lbc.secretStore = secrets.NewLocalSecretStore(lbc.configurator, secrets.WithSecretResolver(lbc.getSecret))
+
+			lbc.syncSecret(task{Kind: secret, Key: key})
+
+			if manager.mainConfigs != test.wantMainConfigs {
+				t.Errorf("CreateMainConfig calls = %d, want %d", manager.mainConfigs, test.wantMainConfigs)
+			}
+			wantCA := fmt.Sprintf("mgmt/%s", configs.CACrtKey)
+			if !slices.Contains(manager.CreatedSecretNames, wantCA) {
+				t.Errorf("created Secret files = %v, want %q", manager.CreatedSecretNames, wantCA)
+			}
+		})
+	}
+}
+
 func TestUpdateAllConfigsMGMTSecretEventsAfterSuccessfulReload(t *testing.T) {
 	t.Parallel()
 
