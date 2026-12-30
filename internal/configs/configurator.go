@@ -2133,13 +2133,14 @@ func (cnf *Configurator) UpdateConfig(resources ExtendedResources) (Warnings, Re
 	return allWarnings, nil, nil
 }
 
-// ReloadForBatchUpdates reloads NGINX after a batch event.
-// batchReloadsEnabled is set by the caller when a non-endpointslice task ran during the
-// batch (a change that always needs a reload). reloadDeferred additionally covers any
-// Reload() call that no-op'd during the batch regardless of task Kind — e.g. an NGINX
-// Plus endpoint update whose API write failed and fell back to requesting a reload
-// (see Configurator.Reload). Without consulting reloadDeferred here, that fallback
-// reload would be silently dropped whenever the triggering task was an endpointslice.
+// ReloadForBatchUpdates reloads NGINX after a batch event when a reload is
+// pending. reloadDeferred tracks any Reload() call that no-op'd during the
+// batch (or any post-write error via deferReload()) regardless of task Kind —
+// including endpointslice fallbacks on NGINX Plus and config-changing tasks
+// for all other kinds. Passing batchReloadsEnabled=true forces a reload
+// unconditionally; LoadBalancerController.sync passes false so no-op tasks
+// (such as unreferenced Secret updates/deletes, #11645) do not trigger a
+// batch-end reload.
 func (cnf *Configurator) ReloadForBatchUpdates(batchReloadsEnabled bool) error {
 	if !batchReloadsEnabled && !cnf.reloadDeferred {
 		return nil

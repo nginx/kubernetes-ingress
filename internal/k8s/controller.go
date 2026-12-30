@@ -256,7 +256,6 @@ type LoadBalancerController struct {
 	externalDNSController         *ed_controller.ExtDNSController
 	batchSyncEnabled              bool
 	updateAllConfigsOnBatch       bool
-	enableBatchReload             bool
 	batchStart                    time.Time
 	batchReloadWindow             time.Duration
 	isIPV6Disabled                bool
@@ -1344,10 +1343,6 @@ func (lbc *LoadBalancerController) sync(task task) {
 		nl.Debugf(lbc.Logger, "Batch processing %v items", lbc.syncQueue.Len())
 	}
 	nl.Debugf(lbc.Logger, "Syncing %v", task.Key)
-	if lbc.batchSyncEnabled && task.Kind != endpointslice {
-		nl.Debug(lbc.Logger, "Task is not endpointslice - enabling batch reload")
-		lbc.enableBatchReload = true
-	}
 	switch task.Kind {
 	case ingress:
 		lbc.syncIngress(task)
@@ -1359,20 +1354,13 @@ func (lbc *LoadBalancerController) sync(task task) {
 		}
 		lbc.syncConfigMap(task)
 	case endpointslice:
-		// Batch-end reload is no longer forced here for endpointslice tasks.
-		// On NGINX Plus, UpdateEndpoints*/updatePlusEndpoints* apply the
-		// change via the Plus API during the batch (see
-		// Configurator.isPlusAPIEnabled) and only fall back to Reload() on
-		// API failure. On OSS, those same functions always call Reload().
-		// Either way, Configurator marks the batch dirty itself whenever that
-		// matters: Reload() sets reloadDeferred when it no-ops, and the
-		// UpdateEndpoints* functions also call it directly if they abort
-		// after an earlier resource in the same call already wrote its
-		// config (see Configurator.deferReload). ReloadForBatchUpdates
-		// honors reloadDeferred at batch end — so this path no longer needs
-		// to infer "was a reload needed" from the task Kind or from
-		// syncEndpointSlices's return value. See
-		// https://github.com/nginx/kubernetes-ingress/issues/7778.
+		// Batch-end reload is driven by Configurator.reloadDeferred for all task
+		// kinds (not inferred up front from task.Kind): Reload() sets
+		// reloadDeferred when it no-ops during a batch, and Configurator's
+		// write/delete helpers call deferReload() on post-write errors.
+		// ReloadForBatchUpdates(false) honors reloadDeferred at batch end so
+		// no-op tasks (e.g. unreferenced Secret updates/deletes, #11645, or
+		// Plus API endpoint updates, #7778) do not force unnecessary reloads.
 		lbc.syncEndpointSlices(task)
 	case secret:
 		lbc.syncSecret(task)
@@ -1527,12 +1515,11 @@ func (lbc *LoadBalancerController) sync(task task) {
 		if lbc.updateAllConfigsOnBatch {
 			lbc.updateAllConfigs()
 		} else {
-			if err := lbc.configurator.ReloadForBatchUpdates(lbc.enableBatchReload); err != nil {
+			if err := lbc.configurator.ReloadForBatchUpdates(false); err != nil {
 				nl.Errorf(lbc.Logger, "error reloading for batch updates: %v", err)
 			}
 		}
 
-		lbc.enableBatchReload = false
 		lbc.updateAllConfigsOnBatch = false
 
 		if queueDrained {
