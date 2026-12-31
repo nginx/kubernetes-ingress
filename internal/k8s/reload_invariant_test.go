@@ -13,13 +13,11 @@ import (
 // directly, or via its early-return branch for the controller's own Service
 // into updateNumberOfIngressControllerReplicas.
 //
-// This set matters because every task Kind other than endpointslice forces a
-// reload at batch end (sync() sets enableBatchReload for anything that isn't
-// endpointslice — see controller.go), but an endpointslice-only batch no
-// longer does, since https://github.com/nginx/kubernetes-ingress/issues/7778.
-// For that batch shape, ReloadForBatchUpdates relies entirely on
+// This set matters because ReloadForBatchUpdates relies on
 // Configurator.reloadDeferred to know a written-but-unapplied config is
-// pending (see the invariant documented on Configurator.deferReload). Every
+// pending (see https://github.com/nginx/kubernetes-ingress/issues/7778 and
+// https://github.com/nginx/kubernetes-ingress/issues/11645, and the invariant
+// documented on Configurator.deferReload). Every
 // entry on this list has been checked to either honor that invariant or to
 // not need to (the two state-only accessors, which never write NGINX
 // config). The four UpdateEndpoints* entries continue past errors and decide

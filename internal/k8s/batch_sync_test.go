@@ -11,6 +11,7 @@ import (
 	"github.com/nginx/kubernetes-ingress/internal/configs"
 	"github.com/nginx/kubernetes-ingress/internal/configs/version1"
 	"github.com/nginx/kubernetes-ingress/internal/configs/version2"
+	"github.com/nginx/kubernetes-ingress/internal/k8s/secrets"
 	nl "github.com/nginx/kubernetes-ingress/internal/logger"
 	"github.com/nginx/kubernetes-ingress/internal/nginx"
 	"github.com/nginx/kubernetes-ingress/pkg/apis/configuration/validation"
@@ -234,10 +235,9 @@ func TestOSSBatchNeverDrainsUnderEndpointsliceChurn(t *testing.T) {
 
 	const churnCount = 50
 
-	// One config-relevant task (any Kind that != endpointslice). We use a
-	// value outside the switch cases so dispatch is a no-op, but the top-of-
-	// sync branch still sets enableBatchReload=true because the Kind is not
-	// endpointslice.
+	// One config-relevant task (value outside the switch cases; we trigger a
+	// deferred reload on the Configurator once batch mode is active to model a
+	// config-changing Ingress/VS handler calling Reload() during the batch).
 	const configRelevant = 999
 	lbc.syncQueue.queue.Add(task{Kind: configRelevant, Key: "default/dummy-ingress"})
 
@@ -248,12 +248,20 @@ func TestOSSBatchNeverDrainsUnderEndpointsliceChurn(t *testing.T) {
 		lbc.syncQueue.queue.Add(task{Kind: endpointslice, Key: fmt.Sprintf("default/churn-svc-%d", i)})
 	}
 
+	first := true
 	for lbc.syncQueue.queue.Len() > 0 {
 		obj, quit := lbc.syncQueue.queue.Get()
 		if quit {
 			t.Fatal("queue shut down mid-test")
 		}
 		lbc.sync(obj.(task))
+		if first {
+			// Record a deferred reload just like a real config-writing handler.
+			if err := lbc.configurator.Reload(nginx.ReloadForOtherUpdate); err != nil {
+				t.Fatalf("unexpected error recording deferred reload: %v", err)
+			}
+			first = false
+		}
 		lbc.syncQueue.queue.Done(obj)
 
 		if lbc.syncQueue.queue.Len() > 0 {
@@ -303,6 +311,12 @@ func TestBatchEndsOnWindowUnderContinuousChurn(t *testing.T) {
 			t.Fatal("queue shut down mid-test")
 		}
 		lbc.sync(obj.(task))
+		if processed == 0 {
+			// Record a deferred reload just like a real config-writing handler.
+			if err := lbc.configurator.Reload(nginx.ReloadForOtherUpdate); err != nil {
+				t.Fatalf("unexpected error recording deferred reload: %v", err)
+			}
+		}
 		lbc.syncQueue.queue.Done(obj)
 
 		// New endpointslice event arrives — models arrivals outpacing drain.
@@ -383,8 +397,11 @@ func TestBatchWindowRepeatsAcrossMultipleCycles(t *testing.T) {
 		}
 
 		// T1: enters batch mode (queue.Len() > 1 after Get()) and sets a
-		// fresh batchStart.
+		// fresh batchStart. Record a deferred reload like a real handler.
 		processNext()
+		if err := lbc.configurator.Reload(nginx.ReloadForOtherUpdate); err != nil {
+			t.Fatalf("cycle %d: unexpected error recording deferred reload: %v", cycle, err)
+		}
 		// T2: endpointslice churn; must not end the batch.
 		processNext()
 		if got := mgr.reloads.Load(); got != int32(cycle) {
@@ -799,5 +816,105 @@ func TestBatchFlushKeepsBatchingAtLowBacklog(t *testing.T) {
 	}
 	if !lbc.batchSyncEnabled {
 		t.Fatal("batchSyncEnabled became false during sustained low-backlog churn after the second flush")
+	}
+}
+
+// These tests verify issue #11645: unreferenced Secret updates and deletes must
+// not trigger a batch-end reload, while a mixed batch still reloads once at drain.
+func TestBatchUnreferencedSecretUpdatesDoNotReload(t *testing.T) {
+	t.Parallel()
+
+	mgr := newRecordingBatchManager()
+	lbc := newBatchTestLBC(t, mgr)
+	lbc.secretStore = secrets.NewEmptyFakeSecretsStore()
+
+	secStore := cache.NewStore(cache.MetaNamespaceKeyFunc)
+	for _, name := range []string{"unref-1", "unref-2", "unref-3"} {
+		if err := secStore.Add(&api_v1.Secret{
+			ObjectMeta: meta_v1.ObjectMeta{Name: name, Namespace: "default"},
+		}); err != nil {
+			t.Fatalf("failed adding secret %s: %v", name, err)
+		}
+	}
+	lbc.getNamespacedInformer("default").secretLister = secStore
+
+	for _, name := range []string{"unref-1", "unref-2", "unref-3"} {
+		lbc.syncQueue.queue.Add(task{Kind: secret, Key: "default/" + name})
+	}
+
+	drainSyncQueue(t, lbc)
+
+	if got := mgr.reloads.Load(); got != 0 {
+		t.Fatalf("reloads = %d, want 0 for batch of unreferenced Secret updates", got)
+	}
+	if lbc.batchSyncEnabled {
+		t.Fatal("batchSyncEnabled still true after drain")
+	}
+}
+
+func TestBatchUnreferencedSecretDeletesDoNotReload(t *testing.T) {
+	t.Parallel()
+
+	mgr := newRecordingBatchManager()
+	lbc := newBatchTestLBC(t, mgr)
+	lbc.secretStore = secrets.NewEmptyFakeSecretsStore()
+	lbc.getNamespacedInformer("default").secretLister = cache.NewStore(cache.MetaNamespaceKeyFunc)
+
+	for _, name := range []string{"gone-1", "gone-2", "gone-3"} {
+		lbc.syncQueue.queue.Add(task{Kind: secret, Key: "default/" + name})
+	}
+
+	drainSyncQueue(t, lbc)
+
+	if got := mgr.reloads.Load(); got != 0 {
+		t.Fatalf("reloads = %d, want 0 for batch of unreferenced Secret deletes", got)
+	}
+	if lbc.batchSyncEnabled {
+		t.Fatal("batchSyncEnabled still true after drain")
+	}
+}
+
+func TestBatchMixedDeferredReloadReloadsOnce(t *testing.T) {
+	t.Parallel()
+
+	mgr := newRecordingBatchManager()
+	lbc := newBatchTestLBC(t, mgr)
+	lbc.secretStore = secrets.NewEmptyFakeSecretsStore()
+
+	secStore := cache.NewStore(cache.MetaNamespaceKeyFunc)
+	for _, name := range []string{"unref-1", "unref-2", "unref-3"} {
+		if err := secStore.Add(&api_v1.Secret{
+			ObjectMeta: meta_v1.ObjectMeta{Name: name, Namespace: "default"},
+		}); err != nil {
+			t.Fatalf("failed adding secret %s: %v", name, err)
+		}
+	}
+	lbc.getNamespacedInformer("default").secretLister = secStore
+
+	for _, name := range []string{"unref-1", "unref-2", "unref-3"} {
+		lbc.syncQueue.queue.Add(task{Kind: secret, Key: "default/" + name})
+	}
+
+	first := true
+	for lbc.syncQueue.queue.Len() > 0 {
+		obj, quit := lbc.syncQueue.queue.Get()
+		if quit {
+			t.Fatal("queue shut down mid-test")
+		}
+		lbc.sync(obj.(task))
+		if first {
+			if err := lbc.configurator.Reload(nginx.ReloadForOtherUpdate); err != nil {
+				t.Fatalf("unexpected error recording deferred reload: %v", err)
+			}
+			first = false
+		}
+		lbc.syncQueue.queue.Done(obj)
+	}
+
+	if got := mgr.reloads.Load(); got != 1 {
+		t.Fatalf("reloads = %d, want 1 when batch includes a deferred reload", got)
+	}
+	if lbc.batchSyncEnabled {
+		t.Fatal("batchSyncEnabled still true after drain")
 	}
 }
