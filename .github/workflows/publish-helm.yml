@@ -147,7 +147,7 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2 # renovate: datasource=github-releases depName=helm/helm
+          version: v4.3.3 # renovate: datasource=github-releases depName=helm/helm
 
       - name: Package
         id: package
@@ -198,7 +198,7 @@ jobs:
 
       - name: Generate GitHub App token
         id: app_token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ env.APP_CLIENT_ID }}
           private-key: ${{ steps.app_key.outputs.private_key }}
