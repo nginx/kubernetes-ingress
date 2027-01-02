@@ -19,8 +19,8 @@ ARG GHCR_REGISTRY=ghcr.io
 ARG DOCKER_REGISTRY=docker.io
 
 ############################################# External dependency images #############################################
-FROM ${DOCKER_REGISTRY}/library/golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b AS golang-builder
-FROM ${DOCKER_REGISTRY}/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 AS busybox-musl
+FROM ${DOCKER_REGISTRY}/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS golang-builder
+FROM ${DOCKER_REGISTRY}/library/busybox:musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS busybox-musl
 FROM ${DOCKER_REGISTRY}/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS alpine-base
 
 ############################################# NGINX repo keys, .repo files, and helper scripts #############################################
@@ -99,7 +99,7 @@ USER 101
 
 
 ############################################# Base image for Debian with NGINX Plus only #############################################
-FROM ${DOCKER_REGISTRY}/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS debian-plus-only
+FROM ${DOCKER_REGISTRY}/library/debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS debian-plus-only
 ARG F5_REPO_HOST
 ARG F5_DEBIAN_REPO
 ARG F5_DEBIAN_SECURITY_REPO
