@@ -175,8 +175,8 @@ github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/nginx/nginx-plus-go-client/v3 v3.0.2 h1:MhEfGY5u1+pGAw76dAKK4Rcp6X68/GHFYIvQytpzI8A=
 github.com/nginx/nginx-plus-go-client/v3 v3.0.2/go.mod h1:nuDxMBO4xrJHZ60rwDZGW04JNZyWI8bp1WLFt4U9Hhw=
-github.com/nginx/nginx-prometheus-exporter v1.5.4 h1:IdLD4JLzSFUtLxF/1U4PKWjL+YOAy3cHPz5WOpnqjUA=
-github.com/nginx/nginx-prometheus-exporter v1.5.4/go.mod h1:nTNiLPRQY46htDfWajsOl1ps+geARgK82tZhtyNP4TA=
+github.com/nginx/nginx-prometheus-exporter v1.5.5 h1:0aUFEACBULrcqiRe3sJkGSXxtmJUR4cevWfEHsFgdp8=
+github.com/nginx/nginx-prometheus-exporter v1.5.5/go.mod h1:ZX9GK1Rt0dyNcOC43Sri8s6ANgu9/UUF5WWfuV6MBZw=
 github.com/nginx/telemetry-exporter v0.1.6 h1:H+2qZTo7dYogqXMGmw1ayvEqWwFMoExp20qMuPXdofU=
 github.com/nginx/telemetry-exporter v0.1.6/go.mod h1:BmUWi+N+KB8ZOFTCmaLAIoozzLOuxyOR8FjVV6Pf8L4=
 github.com/nginxinc/nginx-service-mesh v1.7.0 h1:oxKr+Jdbxkos10VTy5xF2UHCcmfIhqWNlsOK/zPnZDM=
